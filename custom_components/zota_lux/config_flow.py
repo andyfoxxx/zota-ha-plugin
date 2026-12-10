@@ -19,6 +19,7 @@ from .const import (
     DEFAULT_TCP_PORT,
     DOMAIN,
 )
+from .discovery import async_discover_boilers
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,35 +38,32 @@ class ZotaLuxConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Handle the initial step: connection parameters of the ZOTA LAN module."""
+    async def _async_try_create(
+        self, user_input: dict[str, Any], form_step: str
+    ) -> tuple[ConfigFlowResult | None, dict[str, str]]:
+        """Проверка подключения и создание записи; (результат | None, ошибки)."""
+        host = user_input[CONF_HOST].strip()
+        port = user_input.get(CONF_PORT, DEFAULT_TCP_PORT)
+        boiler_id = user_input.get(CONF_BOILER_ID, "").strip()
+        password = user_input.get(CONF_PASSWORD, "").strip()
+
+        client = ZotaClient(host, port, boiler_id=boiler_id, password=password or "")
         errors: dict[str, str] = {}
-
-        if user_input is not None:
-            host = user_input[CONF_HOST].strip()
-            port = user_input.get(CONF_PORT, DEFAULT_TCP_PORT)
-            boiler_id = user_input.get(CONF_BOILER_ID, "").strip()
-            password = user_input.get(CONF_PASSWORD, "").strip()
-
-            client = ZotaClient(
-                host, port, boiler_id=boiler_id, password=password or ""
-            )
-            try:
-                await client.connect()
-                state = await client.update()
-            except ZotaConnectionError:
-                errors["base"] = "cannot_connect"
-            except ZotaError:
-                errors["base"] = "protocol_error"
-            except Exception:  # noqa: BLE001
-                errors["base"] = "unknown"
-            else:
-                unique_id = boiler_id or f"{host}:{port}"
-                await self.async_set_unique_id(unique_id)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
+        try:
+            await client.connect()
+            state = await client.update()
+        except ZotaConnectionError:
+            errors["base"] = "cannot_connect"
+        except ZotaError:
+            errors["base"] = "protocol_error"
+        except Exception:  # noqa: BLE001
+            errors["base"] = "unknown"
+        else:
+            unique_id = boiler_id or f"{host}:{port}"
+            await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured()
+            return (
+                self.async_create_entry(
                     title=state.info.name or f"ZOTA Lux ({host})",
                     data={
                         CONF_HOST: host,
@@ -73,14 +71,86 @@ class ZotaLuxConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_BOILER_ID: boiler_id,
                         CONF_PASSWORD: password,
                     },
-                )
-            finally:
-                await client.close()
+                ),
+                {},
+            )
+        finally:
+            await client.close()
+        return None, errors
 
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Первый шаг: автопоиск котла в сети."""
+        if user_input is not None:
+            result, errors = await self._async_try_create(user_input, "user")
+            if result is not None:
+                return result
+            return self.async_show_form(
+                step_id="user",
+                data_schema=STEP_USER_DATA_SCHEMA,
+                errors=errors,
+            )
+
+        # автопоиск модулей ZOTA LAN (TCP 1977 + проверка протоколом)
+        self._found: list = []
+        try:
+            self._found = await async_discover_boilers(self.hass)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("ZOTA: ошибка автопоиска")
+        if self._found:
+            return await self.async_step_pick()
+        return await self.async_step_manual()
+
+    async def async_step_pick(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Выбор найденного котла."""
+        if user_input is not None:
+            choice = user_input["choice"]
+            if choice == "__manual__":
+                return await self.async_step_manual()
+            result, errors = await self._async_try_create(
+                {
+                    CONF_HOST: choice,
+                    CONF_PORT: DEFAULT_TCP_PORT,
+                    CONF_BOILER_ID: "",
+                    CONF_PASSWORD: "",
+                },
+                "pick",
+            )
+            if result is not None:
+                return result
+            return self.async_show_form(
+                step_id="pick",
+                data_schema=self._pick_schema(),
+                errors=errors,
+            )
+        return self.async_show_form(step_id="pick", data_schema=self._pick_schema())
+
+    def _pick_schema(self) -> vol.Schema:
+        options = {b.host: b.label for b in self._found}
+        options["__manual__"] = "Ввести адрес вручную…"
+        return vol.Schema(
+            {vol.Required("choice", default=self._found[0].host): vol.In(options)}
+        )
+
+    async def async_step_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ручной ввод адреса модуля."""
+        if user_input is not None:
+            result, errors = await self._async_try_create(user_input, "manual")
+            if result is not None:
+                return result
+            return self.async_show_form(
+                step_id="manual",
+                data_schema=STEP_USER_DATA_SCHEMA,
+                errors=errors,
+            )
         return self.async_show_form(
-            step_id="user",
+            step_id="manual",
             data_schema=STEP_USER_DATA_SCHEMA,
-            errors=errors,
         )
 
     @staticmethod
