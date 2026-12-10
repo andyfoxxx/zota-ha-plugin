@@ -57,13 +57,13 @@ sections:
       - type: entities
         title: Настройки ПИД
         entities:
-          - entity: number.boilernaia_zota_lux_pid_kp
+          - entity: number.boilernaia_zota_lux_pid_kp_proportsionalnaia
             name: Kp
-          - entity: number.boilernaia_zota_lux_pid_ki
+          - entity: number.boilernaia_zota_lux_pid_ki_integralnaia
             name: Ki
-          - entity: number.boilernaia_zota_lux_pid_kd
+          - entity: number.boilernaia_zota_lux_pid_kd_proizvodnaia
             name: Kd
-          - entity: number.boilernaia_zota_lux_pid_min_hold
+          - entity: number.boilernaia_zota_lux_pid_interval_smeny_stupeni
             name: Интервал смены ступени
   - type: grid
     title: Погодозависимое
