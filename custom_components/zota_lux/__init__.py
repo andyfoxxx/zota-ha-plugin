@@ -11,6 +11,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.components import persistent_notification
 
 from .api import ZotaClient, ZotaConnectionError, ZotaState
 from .const import (
@@ -135,6 +136,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # сохранение ПИД-параметров (в т.ч. после автоподбора)
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
     regulator.on_params_changed = data.save_pid_options
+
+    # уведомления о ходе автоподбора
+    def _on_tune_event(title: str, message: str) -> None:
+        persistent_notification.async_create(
+            hass, message, title=f"ZOTA Lux: {title}", notification_id="zota_lux_pid_autotune"
+        )
+
+    regulator.on_tune_event = _on_tune_event
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

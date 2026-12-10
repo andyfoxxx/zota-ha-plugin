@@ -134,3 +134,38 @@ async def test_pid_options_roundtrip(manager) -> None:
     assert m.pid.params.setpoint == 23.5
     assert m.pid.params.kp == 2
     assert m.pid.params.min_hold == 300
+
+
+async def test_autotune_refuses_wrong_mode(manager) -> None:
+    """Без режима PID кнопка должна объяснять причину, а не молчать."""
+    m, _ = manager
+    m.mode = __import__("regulator").RegulationMode.COOLANT
+    try:
+        m.start_autotune()
+        raise AssertionError("ожидалась ошибка")
+    except RuntimeError as e:
+        assert "PID" in str(e)
+
+
+async def test_autotune_refuses_without_sensor(manager) -> None:
+    m, _ = manager
+    m.mode = __import__("regulator").RegulationMode.PID
+    m.pid_sensor = None
+    try:
+        m.start_autotune()
+        raise AssertionError("ожидалась ошибка")
+    except RuntimeError as e:
+        assert "датчик" in str(e)
+
+
+async def test_autotune_reports_progress(manager) -> None:
+    m, _ = manager
+    m.mode = __import__("regulator").RegulationMode.PID
+    m.pid_sensor = "sensor.test"
+    m.start_autotune(22.0)
+    info = m.tune_info
+    assert info["статус"] == "running"
+    assert info["цель_°C"] == 22.0
+    assert info["фаза"] in ("нагрев", "пауза")
+    m.stop_autotune()
+    assert m.tune_info == {"статус": "off"}

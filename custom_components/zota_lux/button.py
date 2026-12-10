@@ -14,7 +14,6 @@ from .api import ZotaProtocolError
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
 
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -45,10 +44,13 @@ class ZotaPidAutotuneButton(ZotaLuxEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         regulator = self.data.regulator
-        if regulator.autotuner is not None and regulator.autotuner.running:
-            regulator.stop_autotune()
-        else:
-            regulator.start_autotune()
+        try:
+            if regulator.autotuner is not None and regulator.autotuner.running:
+                regulator.stop_autotune()
+            else:
+                regulator.start_autotune()
+        except RuntimeError as err:
+            raise HomeAssistantError(str(err)) from err
         self.data.save_pid_options()
         self.async_write_ha_state()
 

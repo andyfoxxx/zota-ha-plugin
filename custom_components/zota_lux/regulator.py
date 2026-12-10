@@ -72,11 +72,36 @@ class RegulationManager:
         self.tune_status: str = "off"  # off / running / done / failed
         self.last_tuning: TuningResult | None = None
         self.on_params_changed: callable | None = None  # сохранение в options
+        self.on_tune_event: callable | None = None  # уведомления (title, message)
 
     # --- автоподбор --------------------------------------------------------
 
+    @property
+    def tune_info(self) -> dict:
+        """Данные для отображения прогресса автоподбора."""
+        tuner = self.autotuner
+        if tuner is None or not tuner.running:
+            return {"статус": self.tune_status}
+        started = tuner.started or 0.0
+        return {
+            "статус": "running",
+            "фаза": "нагрев" if tuner._high_phase else "пауза",
+            "цель_°C": tuner.target,
+            "прошло_минут": round((time.monotonic() - started) / 60),
+            "точек_замера": len(tuner.samples),
+        }
+
     def start_autotune(self, target: float | None = None) -> None:
         """Запуск реле-автоподбора (раскачка 2-6 часов, затем новые Kp/Ki/Kd)."""
+        if self.mode != RegulationMode.PID:
+            raise RuntimeError(
+                "Автоподбор работает только в режиме «PID-регулятор» — "
+                "сначала выберите его в «Способе регулирования температуры»"
+            )
+        if not self.pid_sensor:
+            raise RuntimeError(
+                "Сначала выберите датчик в сущности «ПИД: датчик температуры»"
+            )
         if self.autotuner is not None and self.autotuner.running:
             return
         self.autotuner = RelayAutoTuner(
@@ -84,6 +109,12 @@ class RegulationManager:
         )
         self.tune_status = "running"
         _LOGGER.info("ПИД: автоподбор запущен (цель %.1f °C)", self.autotuner.target)
+        self._notify(
+            "Автоподбор ПИД запущен",
+            f"Регулятор 2–6 часов будет мягко раскачивать температуру вокруг "
+            f"{self.autotuner.target:.1f} °C для измерения инерционности дома. "
+            f"Не меняйте настройки. Отменить — повторным нажатием кнопки.",
+        )
 
     def stop_autotune(self, cancelled: bool = True) -> None:
         """Остановка автоподбора (без применения результатов)."""
@@ -92,6 +123,12 @@ class RegulationManager:
         self.autotuner = None
         self.tune_status = "off"
         _LOGGER.info("ПИД: автоподбор остановлен")
+        if cancelled:
+            self._notify("Автоподбор ПИД отменён", "Параметры Kp/Ki/Kd не изменялись.")
+
+    def _notify(self, title: str, message: str) -> None:
+        if self.on_tune_event is not None:
+            self.on_tune_event(title, message)
 
     def _apply_tuning(self, result: TuningResult) -> None:
         p = self.pid.params
@@ -107,6 +144,12 @@ class RegulationManager:
         _LOGGER.info(
             "ПИД: автоподбор завершён — Kp=%s Ki=%s Kd=%s (период %.0f с, амплитуда %.2f °C)",
             result.kp, result.ki, result.kd, result.period_s, result.amplitude,
+        )
+        self._notify(
+            "Автоподбор ПИД завершён",
+            f"Подобраны коэффициенты: Kp={result.kp}, Ki={result.ki}, Kd={result.kd} "
+            f"(период колебаний {result.period_s / 60:.0f} мин, амплитуда {result.amplitude} °C). "
+            f"Применены и сохранены автоматически.",
         )
 
     # --- режим ------------------------------------------------------------
@@ -188,6 +231,12 @@ class RegulationManager:
                 self.tune_status = tuner.status
                 self.autotuner = None
                 _LOGGER.warning("ПИД: автоподбор не удался (статус %s)", tuner.status)
+                self._notify(
+                    "Автоподбор ПИД не удался",
+                    "Не удалось измерить колебания (устойчивая погода или сильный "
+                    "разброс показаний). Параметры Kp/Ki/Kd не изменялись — "
+                    "можно запустить подбор повторно.",
+                )
             return int(round(demand))
 
         demand = self.pid.compute(measurement)  # 0..3 условных ступени

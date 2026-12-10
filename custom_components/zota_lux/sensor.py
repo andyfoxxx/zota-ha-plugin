@@ -31,6 +31,7 @@ class ZotaSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[ZotaState], StateType] | None = None
     value_data_fn: Callable[[ZotaLuxHassData], StateType] | None = None
+    attrs_fn: Callable[[ZotaLuxHassData], dict] | None = None
     device_group: str | None = None
 
 
@@ -146,6 +147,7 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
         device_group="pid",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_data_fn=lambda d: d.regulator.tune_status,
+        attrs_fn=lambda d: d.regulator.tune_info,
     ),
 )
 
@@ -177,3 +179,9 @@ class ZotaLuxSensor(ZotaLuxEntity, SensorEntity):
         if self.entity_description.value_data_fn:
             return self.entity_description.value_data_fn(self.data)
         return self.entity_description.value_fn(self.data.state)
+
+    @property
+    def extra_state_attributes(self) -> dict | None:
+        if self.entity_description.attrs_fn:
+            return self.entity_description.attrs_fn(self.data)
+        return None
