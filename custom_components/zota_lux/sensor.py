@@ -19,6 +19,7 @@ from homeassistant.helpers.typing import StateType
 
 from . import ZotaLuxHassData
 from .api.model import ZotaState
+from .climate import _read_sensor_temp
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
 
@@ -138,6 +139,17 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
         value_data_fn=lambda d: round(
             d.regulator.pid.state.output * (d.state.info.power_kw or 9.0) / 3, 2
         ),
+    ),
+    ZotaSensorEntityDescription(
+        key="pid_sensor_temp",
+        translation_key="pid_sensor_temp",
+        name="ПИД: температура регулирования",
+        icon="mdi:thermometer-check",
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_data_fn=lambda d: _read_sensor_temp(d, d.regulator.pid_sensor),
     ),
     ZotaSensorEntityDescription(
         key="pid_autotune_status",

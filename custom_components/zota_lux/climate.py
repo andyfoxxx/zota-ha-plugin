@@ -22,6 +22,19 @@ from .const import DOMAIN
 from .entity import ZotaLuxEntity
 
 
+def _read_sensor_temp(data: ZotaLuxHassData, entity_id: str | None) -> float | None:
+    """Текущее значение датчика температуры HA (или None)."""
+    if not entity_id:
+        return None
+    state = data.hass.states.get(entity_id)
+    if state is None or state.state in ("unknown", "unavailable"):
+        return None
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -69,6 +82,12 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
+        # в режиме ПИД показываем температуру именно того датчика,
+        # по которому идёт регулирование (как в smart_thermostat)
+        if self._mode == "pid":
+            temp = _read_sensor_temp(self.data, self.data.regulator.pid_sensor)
+            if temp is not None:
+                return temp
         state = self.data.state
         if self._mode == "room":
             return state.temperatures.room

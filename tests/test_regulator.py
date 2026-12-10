@@ -169,3 +169,23 @@ async def test_autotune_reports_progress(manager) -> None:
     assert info["фаза"] in ("нагрев", "пауза")
     m.stop_autotune()
     assert m.tune_info == {"статус": "off"}
+
+
+def test_no_data_sentinel_255_filtered() -> None:
+    """0xFF (255) от котла означает «нет данных», а не 255 °C."""
+    from api import client as cl
+    from api.model import BoilerInfo
+    from api.protocol import LuxData
+
+    d = LuxData()
+    d.weather_ust = 255
+    d.weather_air_ust = 255
+    d.thermostat_air = 255
+    st = cl._state_from_data(d, BoilerInfo())
+    assert st.setpoints.weather is None
+    assert st.setpoints.thermostat is None
+    assert st.weather.air_ust == 0
+    # валидные значения сохраняются
+    d.weather_ust = 47
+    st = cl._state_from_data(d, BoilerInfo())
+    assert st.setpoints.weather == 47

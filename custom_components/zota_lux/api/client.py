@@ -34,10 +34,13 @@ def _state_from_data(data: proto.LuxData, info: BoilerInfo) -> ZotaState:
         outdoor=data.t_o_air,
     )
     thermostat_air = None if data.thermostat_air == 0xFF else data.thermostat_air
+    # 0xFF = «нет данных» (погодозависимое/термостат выключены)
+    weather_ust = None if data.weather_ust == 0xFF else data.weather_ust
+    weather_air = None if data.weather_air_ust == 0xFF else data.weather_air_ust
     state.setpoints = Setpoints(
         coolant=data.water_ust,
         room=data.air_ust,
-        weather=data.weather_ust,
+        weather=weather_ust,
         thermostat=thermostat_air,
     )
 
@@ -77,7 +80,7 @@ def _state_from_data(data: proto.LuxData, info: BoilerInfo) -> ZotaState:
         enabled=data.weather_coeff > 0,
         active=bool(data.states.get("weather_active")),
         coeff=data.weather_coeff,
-        air_ust=data.weather_air_ust,
+        air_ust=weather_air if weather_air is not None else 0,
     )
     state.misc = MiscConfig(
         use_on_delay=bool(misc.get("use_on_delay")),
