@@ -72,12 +72,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_set_updated_data(state)
 
     unique_id = entry.unique_id or entry.entry_id
+    model = DEFAULT_MODEL
+    if state.info.power_kw:
+        model = f"{DEFAULT_MODEL} {state.info.power_kw:g} кВт"
     device_info = DeviceInfo(
         identifiers={(DOMAIN, unique_id)},
         name=state.info.name or DEFAULT_MODEL,
         manufacturer=MANUFACTURER,
-        model=state.info.model or DEFAULT_MODEL,
-        sw_version=state.info.fw_version or None,
+        model=model,
+        sw_version=state.info.firmware or None,
         configuration_url=f"http://{client.host}/",
     )
 

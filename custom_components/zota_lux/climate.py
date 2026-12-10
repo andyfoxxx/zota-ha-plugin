@@ -41,7 +41,7 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
 
     _attr_name = "Отопление"
     _attr_translation_key = "heating"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 1.0
     _attr_min_temp = WATER_MIN
     _attr_max_temp = WATER_MAX
@@ -54,11 +54,11 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
         self._restore_power = 3
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.data.state.temperatures.coolant
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self.data.state.setpoints.coolant
 
     @property
