@@ -81,10 +81,17 @@ class RegulationManager:
         """Данные для отображения прогресса автоподбора."""
         tuner = self.autotuner
         if tuner is None or not tuner.running:
-            return {"статус": self.tune_status}
+            info: dict = {"статус": self.tune_status}
+            if tuner is not None and tuner.fail_reason:
+                info["причина_сбоя"] = tuner.fail_reason
+            elif self.last_tuning is not None and self.tune_status == "done":
+                info["период_мин"] = round(self.last_tuning.period_s / 60)
+                info["амплитуда_°C"] = self.last_tuning.amplitude
+            return info
         started = tuner.started or 0.0
         return {
             "статус": "running",
+            "этап": tuner.phase,
             "фаза": "нагрев" if tuner._high_phase else "пауза",
             "цель_°C": tuner.target,
             "прошло_минут": round((time.monotonic() - started) / 60),
@@ -228,14 +235,14 @@ class RegulationManager:
             if result is not None:
                 self._apply_tuning(result)
             elif not tuner.running:
-                self.tune_status = tuner.status
-                self.autotuner = None
-                _LOGGER.warning("ПИД: автоподбор не удался (статус %s)", tuner.status)
+                self.tune_status = tuner.status  # failed; сам объект сохраняем
+                _LOGGER.warning(
+                    "ПИД: автоподбор не удался: %s", tuner.fail_reason or tuner.status
+                )
                 self._notify(
                     "Автоподбор ПИД не удался",
-                    "Не удалось измерить колебания (устойчивая погода или сильный "
-                    "разброс показаний). Параметры Kp/Ki/Kd не изменялись — "
-                    "можно запустить подбор повторно.",
+                    f"Причина: {tuner.fail_reason or 'не удалось измерить колебания'}. "
+                    f"Параметры Kp/Ki/Kd не изменялись — можно запустить повторно.",
                 )
             return int(round(demand))
 

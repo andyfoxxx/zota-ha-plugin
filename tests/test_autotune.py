@@ -112,3 +112,24 @@ def test_relay_hysteresis_switching() -> None:
     assert tuner.relay_output(22.5, 30.0) == tuner.config.relay_low
     # в зоне гистерезиса состояние сохраняется
     assert tuner.relay_output(22.1, 60.0) == tuner.config.relay_low
+
+
+def test_autotune_survives_start_far_from_target() -> None:
+    """Старт при температуре вне ±2 °C от цели не должен убивать подбор:
+    сначала идёт этап доводки к цели."""
+    tuner = RelayAutoTuner(22.0, RelayConfig(hysteresis=0.4, abort_delta=2.0))
+    # в комнате 24.5 °C, цель 22 — раньше это мгновенно давало failed
+    out = tuner.relay_output(24.5, 0.0)
+    assert tuner.status == "running"
+    assert tuner.phase == "нагрев к цели"
+    assert out == tuner.config.relay_low  # остужаем
+    # приблизились к цели -> этап раскачки
+    tuner.relay_output(22.2, 30.0)
+    assert tuner.phase == "раскачка"
+
+
+def test_autotune_abort_reason_is_reported() -> None:
+    tuner = RelayAutoTuner(22.0, RelayConfig(abort_delta=2.0))
+    tuner.relay_output(30.0, 0.0)  # улетели > 4 °C — страховка
+    assert tuner.status == "failed"
+    assert tuner.fail_reason is not None

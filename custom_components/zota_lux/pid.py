@@ -170,21 +170,29 @@ class TuningResult:
     ku: float
 
 
+# этапы автоподбора
+PHASE_WARMUP = "нагрев к цели"  # доводим температуру к цели
+PHASE_OSCILLATING = "раскачка"  # измеряем колебание
+
+
 class RelayAutoTuner:
     """Раскачивает систему реле-воздействием и вычисляет ПИД-параметры.
 
-    Во время подбора спрос переключается между relay_low/relay_high по
-    гистерезису вокруг цели; по получившемуся колебанию измеряются период
-    Tu и амплитуда a, затем по Зиглеру–Никольсу:
-
-        Ku = 4*d / (pi*a),  d = (high-low)/2
-        Kp = 0.6*Ku,  Ki = Kp/(0.5*Tu),  Kd = Kp*(0.125*Tu)
+    Два этапа:
+      1) доводка — мягко подводит температуру к цели (без ограничения
+         abort_delta, иначе старт «не с той» температуры убивал подбор);
+      2) раскачка — реле-воздействие в полосе ±hysteresis, по вершинам
+         колебания измеряются период Tu и амплитуда a, затем по
+         Зиглеру–Никольсу:  Ku = 4*d/(pi*a),  Kp = 0.6*Ku,
+         Ki = Kp/(0.5*Tu),  Kd = Kp*(0.125*Tu).
     """
 
     def __init__(self, target: float, config: RelayConfig | None = None) -> None:
         self.config = config or RelayConfig()
         self.target = target
         self.status = "running"
+        self.phase = PHASE_WARMUP
+        self.fail_reason: str | None = None
         self.started: float | None = None
         self._high_phase = False
         self.samples: list[tuple[float, float]] = []  # (time, temp)
@@ -194,31 +202,49 @@ class RelayAutoTuner:
         return self.status == "running"
 
     def relay_output(self, temp: float, now: float) -> float:
-        """Спрос реле с гистерезисом; фиксирует точки колебания."""
+        """Спрос с гистерезисом; фиксирует точки колебания."""
         cfg = self.config
         if self.started is None:
             self.started = now
         self.samples.append((now, temp))
+        dev = temp - self.target
+
+        if self.phase == PHASE_WARMUP:
+            # страховка: совсем улетели от цели — стоп
+            if abs(dev) > cfg.abort_delta * 2:
+                self._fail(f"температура слишком далеко от цели ({temp:.1f} °C)")
+                return cfg.relay_low
+            # цель достигнута — начинаем раскачку
+            if abs(dev) <= cfg.hysteresis:
+                self.phase = PHASE_OSCILLATING
+            else:
+                return cfg.relay_high if dev < 0 else cfg.relay_low
+
+        # этап раскачки
+        if abs(dev) > cfg.abort_delta:
+            self._fail(f"уход от цели более {cfg.abort_delta} °C")
+            return cfg.relay_low
 
         if temp < self.target - cfg.hysteresis:
             self._high_phase = True
         elif temp > self.target + cfg.hysteresis:
             self._high_phase = False
 
-        # аварийный стоп при уходе от цели
-        if abs(temp - self.target) > cfg.abort_delta:
-            self.status = "failed"
-        # таймаут
         if self.started is not None and now - self.started > cfg.max_duration:
-            if self.status == "running":
-                self.status = "failed"
+            self._fail(f"таймаут {cfg.max_duration / 3600:.0f} ч без измеримого колебания")
         return cfg.relay_high if self._high_phase else cfg.relay_low
+
+    def _fail(self, reason: str) -> None:
+        self.status = "failed"
+        self.fail_reason = reason
 
     def try_finish(self, now: float) -> TuningResult | None:
         """Попытка рассчитать параметры; None — данных ещё мало."""
         if self.status != "running" or self.started is None:
             return None
         if now - self.started < self.config.min_duration:
+            return None
+        if self.phase != PHASE_OSCILLATING:
             return None
         result = self._analyze()
         if result is not None:
