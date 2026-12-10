@@ -22,13 +22,20 @@
 
 ## Установка
 
-### HACS (рекомендуется)
-1. HACS → Integrations → ⋮ → *Custom repositories* → добавьте этот репозиторий, тип *Integration*.
-2. Установите **ZOTA Lux (ZOTA LAN)** и перезапустите Home Assistant.
+### Marketplace (рекомендуется)
+1. *Настройки → Marketplace* → в правом верхнем углу **Add from link**.
+2. Введите `andyfoxxx/zota-ha-plugin` (или полный URL `https://github.com/andyfoxxx/zota-ha-plugin`) → **Add**.
+3. Откройте добавленный репозиторий → **Install** и перезапустите Home Assistant.
+
+Обновления интеграции будут приходить через Marketplace автоматически.
 
 ### Вручную
 Скопируйте `custom_components/zota_lux` в `config/custom_components/` вашего
 Home Assistant и перезапустите его.
+
+### Два репозитория
+- **GitHub** (`andyfoxxx/zota-ha-plugin`) — публичное зеркало для Marketplace.
+- **GitVerse** (`and_y/zota-ha-plugin`) — основной рабочий репозиторий.
 
 ## Настройка
 
