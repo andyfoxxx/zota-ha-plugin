@@ -16,10 +16,22 @@ from enum import StrEnum
 
 try:  # в составе пакета интеграции
     from .api import ZotaClient, ZotaProtocolError
-    from .pid import PidController, PidParams, demand_to_water_sp
+    from .pid import (
+        PidController,
+        PidParams,
+        RelayAutoTuner,
+        TuningResult,
+        demand_to_water_sp,
+    )
 except ImportError:  # standalone (локальные тесты)
     from api import ZotaClient, ZotaProtocolError  # type: ignore[no-redef]
-    from pid import PidController, PidParams, demand_to_water_sp  # type: ignore[no-redef]
+    from pid import (  # type: ignore[no-redef]
+        PidController,
+        PidParams,
+        RelayAutoTuner,
+        TuningResult,
+        demand_to_water_sp,
+    )
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,6 +67,47 @@ class RegulationManager:
         self._last_power_on: bool | None = None
         self._last_power_change: float | None = None
         self._last_water_sp: int | None = None
+        # самообучение (реле-метод)
+        self.autotuner: RelayAutoTuner | None = None
+        self.tune_status: str = "off"  # off / running / done / failed
+        self.last_tuning: TuningResult | None = None
+        self.on_params_changed: callable | None = None  # сохранение в options
+
+    # --- автоподбор --------------------------------------------------------
+
+    def start_autotune(self, target: float | None = None) -> None:
+        """Запуск реле-автоподбора (раскачка 2-6 часов, затем новые Kp/Ki/Kd)."""
+        if self.autotuner is not None and self.autotuner.running:
+            return
+        self.autotuner = RelayAutoTuner(
+            target if target is not None else self.pid.params.setpoint
+        )
+        self.tune_status = "running"
+        _LOGGER.info("ПИД: автоподбор запущен (цель %.1f °C)", self.autotuner.target)
+
+    def stop_autotune(self, cancelled: bool = True) -> None:
+        """Остановка автоподбора (без применения результатов)."""
+        if self.autotuner is not None and self.autotuner.running:
+            self.autotuner.status = "failed" if cancelled else self.autotuner.status
+        self.autotuner = None
+        self.tune_status = "off"
+        _LOGGER.info("ПИД: автоподбор остановлен")
+
+    def _apply_tuning(self, result: TuningResult) -> None:
+        p = self.pid.params
+        p.kp = result.kp
+        p.ki = result.ki
+        p.kd = result.kd
+        self.pid.reset()
+        self.last_tuning = result
+        self.tune_status = "done"
+        self.autotuner = None
+        if self.on_params_changed is not None:
+            self.on_params_changed()
+        _LOGGER.info(
+            "ПИД: автоподбор завершён — Kp=%s Ki=%s Kd=%s (период %.0f с, амплитуда %.2f °C)",
+            result.kp, result.ki, result.kd, result.period_s, result.amplitude,
+        )
 
     # --- режим ------------------------------------------------------------
 
@@ -85,6 +138,8 @@ class RegulationManager:
         except ZotaProtocolError as err:
             _LOGGER.warning("Не удалось применить режим: %s", err)
         if mode != RegulationMode.PID:
+            if self.autotuner is not None and self.autotuner.running:
+                self.stop_autotune()
             self.pid.reset()
             self.last_pid_stage = None
             self._last_power_on = None
@@ -112,16 +167,38 @@ class RegulationManager:
         self.pid_sensor = options.get("pid_sensor") or None
 
     async def pid_step(self, measurement: float) -> int:
-        """Один шаг ПИД: спрос -> управление котлом.
+        """Один шаг регулятора: спрос -> управление котлом.
 
         У ZOTA Lux нет команды принудительного нагрева — котёл сам держит
-        уставку теплоносителя. Поэтому ПИД управляет именно уставкой воды
-        (30..75 °C пропорционально спросу), а мощность котла держит
-        включённой/выключённой (с защитой от частых переключений).
+        уставку теплоносителя. Поэтому регулятор управляет именно уставкой
+        воды (30..75 °C пропорционально спросу), а котёл включает/выключает
+        (с защитой от частых переключений).
+
+        Если запущен автоподбор — вместо ПИД работает реле-раскачка.
         """
-        demand = self.pid.compute(measurement)  # 0..3 условных ступени
-        want_on = demand > 0.05
         now = time.monotonic()
+        tuner = self.autotuner
+        if tuner is not None and tuner.running:
+            demand = tuner.relay_output(measurement, now)
+            await self._apply_demand(demand, now)
+            result = tuner.try_finish(now)
+            if result is not None:
+                self._apply_tuning(result)
+            elif not tuner.running:
+                self.tune_status = tuner.status
+                self.autotuner = None
+                _LOGGER.warning("ПИД: автоподбор не удался (статус %s)", tuner.status)
+            return int(round(demand))
+
+        demand = self.pid.compute(measurement)  # 0..3 условных ступени
+        await self._apply_demand(demand, now)
+        stage = int(round(demand))
+        self.last_pid_stage = stage
+        return stage
+
+    async def _apply_demand(self, demand: float, now: float) -> None:
+        """Актуатор: вкл/выкл котла + уставка теплоносителя по спросу."""
+        want_on = demand > 0.05
 
         # включение/выключение котла — не чаще min_hold
         if self._last_power_on is None or want_on != self._last_power_on:
@@ -139,7 +216,3 @@ class RegulationManager:
             if water_sp != self._last_water_sp:
                 await self.client.set_coolant_setpoint(water_sp)
                 self._last_water_sp = water_sp
-
-        stage = int(round(demand))
-        self.last_pid_stage = stage
-        return stage

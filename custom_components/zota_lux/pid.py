@@ -139,3 +139,133 @@ def demand_to_water_sp(demand: float, output_max: float = 3.0) -> int:
     """
     frac = max(0.0, min(1.0, demand / output_max))
     return round(WATER_SP_MIN + frac * (WATER_SP_MAX - WATER_SP_MIN))
+
+
+# --- Самообучение: реле-метод (Åström–Hägglund / Зиглер–Никольс) ------------
+
+
+@dataclass(slots=True)
+class RelayConfig:
+    """Параметры автоподбора."""
+
+    hysteresis: float = 0.4  # полуколебание вокруг цели, °C
+    relay_high: float = 2.4  # спрос в верхней фазе (условные ступени)
+    relay_low: float = 0.4  # спрос в нижней фазе
+    min_duration: float = 2 * 3600  # минимум данных для расчёта, с
+    max_duration: float = 6 * 3600  # предел времени раскачки, с
+    abort_delta: float = 2.0  # отклонение от цели -> аварийный стоп, °C
+    min_amplitude: float = 0.05  # ниже — колебания не измерить, °C
+    max_amplitude: float = 1.5  # выше — небезопасно, °C
+
+
+@dataclass(slots=True)
+class TuningResult:
+    """Итог автоподбора."""
+
+    kp: float
+    ki: float
+    kd: float
+    period_s: float
+    amplitude: float
+    ku: float
+
+
+class RelayAutoTuner:
+    """Раскачивает систему реле-воздействием и вычисляет ПИД-параметры.
+
+    Во время подбора спрос переключается между relay_low/relay_high по
+    гистерезису вокруг цели; по получившемуся колебанию измеряются период
+    Tu и амплитуда a, затем по Зиглеру–Никольсу:
+
+        Ku = 4*d / (pi*a),  d = (high-low)/2
+        Kp = 0.6*Ku,  Ki = Kp/(0.5*Tu),  Kd = Kp*(0.125*Tu)
+    """
+
+    def __init__(self, target: float, config: RelayConfig | None = None) -> None:
+        self.config = config or RelayConfig()
+        self.target = target
+        self.status = "running"
+        self.started: float | None = None
+        self._high_phase = False
+        self.samples: list[tuple[float, float]] = []  # (time, temp)
+
+    @property
+    def running(self) -> bool:
+        return self.status == "running"
+
+    def relay_output(self, temp: float, now: float) -> float:
+        """Спрос реле с гистерезисом; фиксирует точки колебания."""
+        cfg = self.config
+        if self.started is None:
+            self.started = now
+        self.samples.append((now, temp))
+
+        if temp < self.target - cfg.hysteresis:
+            self._high_phase = True
+        elif temp > self.target + cfg.hysteresis:
+            self._high_phase = False
+
+        # аварийный стоп при уходе от цели
+        if abs(temp - self.target) > cfg.abort_delta:
+            self.status = "failed"
+        # таймаут
+        if self.started is not None and now - self.started > cfg.max_duration:
+            if self.status == "running":
+                self.status = "failed"
+        return cfg.relay_high if self._high_phase else cfg.relay_low
+
+    def try_finish(self, now: float) -> TuningResult | None:
+        """Попытка рассчитать параметры; None — данных ещё мало."""
+        if self.status != "running" or self.started is None:
+            return None
+        if now - self.started < self.config.min_duration:
+            return None
+        result = self._analyze()
+        if result is not None:
+            self.status = "done"
+        return result
+
+    def _analyze(self) -> TuningResult | None:
+        """Период и амплитуда по вершинам колебаний (последние 2+ цикла)."""
+        cfg = self.config
+        temps = [t for _, t in self.samples]
+        if len(temps) < 40:
+            return None
+
+        # вершины: локальные максимумы/минимумы
+        peaks_hi: list[tuple[float, float]] = []
+        peaks_lo: list[tuple[float, float]] = []
+        for i in range(2, len(temps) - 2):
+            t, v = self.samples[i]
+            if temps[i - 2] < temps[i - 1] <= v > temps[i + 1] >= temps[i + 2]:
+                peaks_hi.append((t, v))
+            if temps[i - 2] > temps[i - 1] >= v < temps[i + 1] <= temps[i + 2]:
+                peaks_lo.append((t, v))
+        if len(peaks_hi) < 2 or len(peaks_lo) < 2:
+            return None
+
+        hi = peaks_hi[-2:]
+        lo = peaks_lo[-2:]
+        amplitude = (sum(v for _, v in hi) / len(hi) - sum(v for _, v in lo) / len(lo)) / 2
+        if not (cfg.min_amplitude <= amplitude <= cfg.max_amplitude):
+            return None
+
+        # период — по интервалам между однотипными вершинами
+        periods = [hi[1][0] - hi[0][0], lo[1][0] - lo[0][0]]
+        period = sum(periods) / len(periods)
+        if period < 300:  # подозрительно быстро — шум, не колебание
+            return None
+
+        d = (cfg.relay_high - cfg.relay_low) / 2
+        ku = 4 * d / (3.14159265 * amplitude)
+        kp = 0.6 * ku
+        ti = 0.5 * period  # сек
+        td = 0.125 * period
+        return TuningResult(
+            kp=round(kp, 2),
+            ki=round(kp / ti, 6),
+            kd=round(kp * td, 1),
+            period_s=period,
+            amplitude=round(amplitude, 3),
+            ku=round(ku, 2),
+        )

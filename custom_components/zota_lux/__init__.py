@@ -132,6 +132,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         unique_id=unique_id,
         device_info=device_info,
     )
+    # сохранение ПИД-параметров (в т.ч. после автоподбора)
+    data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
+    regulator.on_params_changed = data.save_pid_options
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

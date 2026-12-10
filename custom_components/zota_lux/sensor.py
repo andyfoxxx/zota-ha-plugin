@@ -138,6 +138,15 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
             d.regulator.pid.state.output * (d.state.info.power_kw or 9.0) / 3, 2
         ),
     ),
+    ZotaSensorEntityDescription(
+        key="pid_autotune_status",
+        translation_key="pid_autotune_status",
+        name="ПИД: автоподбор",
+        icon="mdi:auto-fix",
+        device_group="pid",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_data_fn=lambda d: d.regulator.tune_status,
+    ),
 )
 
 
