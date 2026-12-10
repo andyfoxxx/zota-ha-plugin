@@ -11,14 +11,15 @@ Chooses what drives the heating:
 from __future__ import annotations
 
 import logging
+import time
 from enum import StrEnum
 
 try:  # в составе пакета интеграции
     from .api import ZotaClient, ZotaProtocolError
-    from .pid import PidController, PidParams
+    from .pid import PidController, PidParams, demand_to_water_sp
 except ImportError:  # standalone (локальные тесты)
     from api import ZotaClient, ZotaProtocolError  # type: ignore[no-redef]
-    from pid import PidController, PidParams  # type: ignore[no-redef]
+    from pid import PidController, PidParams, demand_to_water_sp  # type: ignore[no-redef]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class RegulationManager:
         self.pid = PidController(PidParams())
         self.pid_sensor: str | None = None  # entity_id датчика в HA
         self.last_pid_stage: int | None = None
+        self._last_power_on: bool | None = None
+        self._last_power_change: float | None = None
+        self._last_water_sp: int | None = None
 
     # --- режим ------------------------------------------------------------
 
@@ -83,6 +87,9 @@ class RegulationManager:
         if mode != RegulationMode.PID:
             self.pid.reset()
             self.last_pid_stage = None
+            self._last_power_on = None
+            self._last_power_change = None
+            self._last_water_sp = None
         self.mode = mode
 
     async def _set_thermostat_mode(self, mode: int) -> None:
@@ -105,10 +112,34 @@ class RegulationManager:
         self.pid_sensor = options.get("pid_sensor") or None
 
     async def pid_step(self, measurement: float) -> int:
-        """One PID tick: compute stage and apply it to the boiler if changed."""
-        stage = self.pid.stage(measurement)
-        if stage != self.last_pid_stage:
-            _LOGGER.info("ПИД: %s °C -> мощность %s ступени", measurement, stage)
-            await self.client.set_power(stage)
-            self.last_pid_stage = stage
+        """Один шаг ПИД: спрос -> управление котлом.
+
+        У ZOTA Lux нет команды принудительного нагрева — котёл сам держит
+        уставку теплоносителя. Поэтому ПИД управляет именно уставкой воды
+        (30..75 °C пропорционально спросу), а мощность котла держит
+        включённой/выключённой (с защитой от частых переключений).
+        """
+        demand = self.pid.compute(measurement)  # 0..3 условных ступени
+        want_on = demand > 0.05
+        now = time.monotonic()
+
+        # включение/выключение котла — не чаще min_hold
+        if self._last_power_on is None or want_on != self._last_power_on:
+            if (
+                self._last_power_change is None
+                or now - self._last_power_change >= self.pid.params.min_hold
+            ):
+                await self.client.set_power(3 if want_on else 0)
+                self._last_power_on = want_on
+                self._last_power_change = now
+
+        # уставка теплоносителя — пропорционально спросу
+        if want_on:
+            water_sp = demand_to_water_sp(demand, self.pid.params.output_max)
+            if water_sp != self._last_water_sp:
+                await self.client.set_coolant_setpoint(water_sp)
+                self._last_water_sp = water_sp
+
+        stage = int(round(demand))
+        self.last_pid_stage = stage
         return stage

@@ -25,6 +25,9 @@ class FakeClient:
     async def set_power(self, stages: int) -> None:
         self.calls.append(("power", stages))
 
+    async def set_coolant_setpoint(self, temp: int) -> None:
+        self.calls.append(("water", temp))
+
     async def get_tmstate(self):
         class TM:
             mode = self.tm_mode
@@ -75,13 +78,44 @@ async def test_pid_step_applies_power_only_on_change(manager) -> None:
     m, client = manager
     m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 30,
                          "pid_min_hold": 0, "pid_sensor": "sensor.test"})
-    s1 = await m.pid_step(measurement=10.0)  # большая ошибка -> максимум
+    s1 = await m.pid_step(measurement=10.0)  # большая ошибка -> максимум спроса
     assert s1 == 3
-    assert ("power", 3) in client.calls
+    assert ("power", 3) in client.calls  # котёл включён
+    assert ("water", 75) in client.calls  # уставка воды максимальная (75 °C)
     n = len(client.calls)
     s2 = await m.pid_step(measurement=10.0)  # без изменений
     assert s2 == 3
     assert len(client.calls) == n  # повторной записи нет
+
+
+async def test_pid_step_modulates_water_setpoint(manager) -> None:
+    """Спрос растёт -> уставка воды растёт (котёл держит её сам)."""
+    m, client = manager
+    m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 22,
+                         "pid_min_hold": 0, "pid_sensor": "sensor.test"})
+    await m.pid_step(measurement=19.0)  # ошибка 3 -> спрос 3
+    await m.pid_step(measurement=21.0)  # ошибка 1 -> спрос 1
+    waters = [c[1] for c in client.calls if c[0] == "water"]
+    assert len(waters) == 2
+    assert waters[0] > waters[1]  # чем меньше спрос, тем холоднее вода
+
+
+async def test_pid_step_turns_boiler_off_without_demand(manager) -> None:
+    m, client = manager
+    m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 22,
+                         "pid_min_hold": 0, "pid_sensor": "sensor.test"})
+    await m.pid_step(measurement=25.0)  # выше цели -> спроса нет
+    assert ("power", 0) in client.calls
+
+
+def test_demand_to_water_sp_mapping() -> None:
+    from pid import WATER_SP_MAX, WATER_SP_MIN, demand_to_water_sp
+
+    assert demand_to_water_sp(0) == WATER_SP_MIN
+    assert demand_to_water_sp(3) == WATER_SP_MAX
+    assert demand_to_water_sp(1.5) == round((WATER_SP_MIN + WATER_SP_MAX) / 2)
+    assert demand_to_water_sp(-5) == WATER_SP_MIN  # ограничение снизу
+    assert demand_to_water_sp(99) == WATER_SP_MAX  # ограничение сверху
 
 
 async def test_pid_options_roundtrip(manager) -> None:
