@@ -16,7 +16,7 @@ import socket
 from dataclasses import dataclass
 
 try:  # в составе пакета интеграции
-    from . import protocol as proto
+    from .api import protocol as proto
 except ImportError:  # standalone (локальные тесты)
     from api import protocol as proto  # type: ignore[no-redef]
 
