@@ -9,13 +9,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import callback
-from homeassistant.helpers.selector import (
-    EntitySelector,
-    EntitySelectorConfig,
-    NumberSelector,
-    NumberSelectorConfig,
-    NumberSelectorMode,
-)
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .api import ZotaClient, ZotaConnectionError, ZotaError
 from .const import (
@@ -96,6 +90,11 @@ class ZotaLuxConfigFlow(ConfigFlow, domain=DOMAIN):
 class ZotaLuxOptionsFlow(OptionsFlow):
     """Настройки PID-регулятора."""
 
+    @property
+    def config_entry(self):  # noqa: ANN202
+        """Совместимо с HA 2024.12+: запись берётся по handler."""
+        return self.hass.config_entries.async_get_entry(self.handler)
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -109,6 +108,7 @@ class ZotaLuxOptionsFlow(OptionsFlow):
             DOMAIN as D,
         )
 
+        _LOGGER.debug("zota_lux options flow init, input=%s", user_input)
         errors: dict[str, str] = {}
         if user_input is not None:
             options = {
@@ -130,44 +130,40 @@ class ZotaLuxOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data={})
 
         opts = self.config_entry.options
-        sensor_default = opts.get(OPT_PID_SENSOR) or None
-        sensor_key = (
-            vol.Required(OPT_PID_SENSOR, default=sensor_default)
-            if sensor_default
-            else vol.Required(OPT_PID_SENSOR)
-        )
-        schema = vol.Schema(
-            {
-                sensor_key: EntitySelector(
-                    EntitySelectorConfig(domain="sensor", device_class="temperature")
-                ),
-                vol.Required(
-                    OPT_PID_SETPOINT, default=opts.get(OPT_PID_SETPOINT, 22.0)
-                ): NumberSelector(
-                    NumberSelectorConfig(min=5, max=35, step=0.5, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Required(
-                    OPT_PID_KP, default=opts.get(OPT_PID_KP, 1.0)
-                ): NumberSelector(
-                    NumberSelectorConfig(min=0, max=10, step=0.1, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Required(
-                    OPT_PID_KI, default=opts.get(OPT_PID_KI, 0.0008)
-                ): NumberSelector(
-                    NumberSelectorConfig(min=0, max=1, step=0.0001, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Required(
-                    OPT_PID_KD, default=opts.get(OPT_PID_KD, 30.0)
-                ): NumberSelector(
-                    NumberSelectorConfig(min=0, max=300, step=1, mode=NumberSelectorMode.BOX)
-                ),
-                vol.Required(
-                    OPT_PID_MIN_HOLD, default=opts.get(OPT_PID_MIN_HOLD, 120)
-                ): NumberSelector(
-                    NumberSelectorConfig(min=0, max=3600, step=10, mode=NumberSelectorMode.BOX)
-                ),
-            }
-        )
+        try:
+            sensor_default = opts.get(OPT_PID_SENSOR) or None
+            sensor_key = (
+                vol.Required(OPT_PID_SENSOR, default=sensor_default)
+                if sensor_default
+                else vol.Required(OPT_PID_SENSOR)
+            )
+            schema = vol.Schema(
+                {
+                    sensor_key: EntitySelector(
+                        EntitySelectorConfig(
+                            domain="sensor", device_class="temperature"
+                        )
+                    ),
+                    vol.Required(
+                        OPT_PID_SETPOINT, default=opts.get(OPT_PID_SETPOINT, 22.0)
+                    ): vol.All(vol.Coerce(float), vol.Range(min=5, max=35)),
+                    vol.Required(
+                        OPT_PID_KP, default=opts.get(OPT_PID_KP, 1.0)
+                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                    vol.Required(
+                        OPT_PID_KI, default=opts.get(OPT_PID_KI, 0.0008)
+                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=1)),
+                    vol.Required(
+                        OPT_PID_KD, default=opts.get(OPT_PID_KD, 30.0)
+                    ): vol.All(vol.Coerce(float), vol.Range(min=0, max=300)),
+                    vol.Required(
+                        OPT_PID_MIN_HOLD, default=opts.get(OPT_PID_MIN_HOLD, 120)
+                    ): vol.All(vol.Coerce(int), vol.Range(min=0, max=3600)),
+                }
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("zota_lux: ошибка построения схемы настроек")
+            raise
         return self.async_show_form(
             step_id="init", data_schema=schema, errors=errors
         )
