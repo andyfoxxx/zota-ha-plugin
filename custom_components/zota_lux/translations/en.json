@@ -33,5 +33,34 @@
         }
       }
     }
+  },
+  "entity": {
+    "select": {
+      "regulation_source": {
+        "name": "Temperature regulation source",
+        "state": {
+          "coolant": "Coolant temperature",
+          "room": "Room sensor (boiler)",
+          "weather": "Weather dependent",
+          "thermostat": "Thermostat schedule",
+          "pid": "PID regulator (HA sensor)"
+        }
+      },
+      "thermostat_mode": {
+        "state": {
+          "nu": "Off",
+          "workday": "Workday",
+          "holiday": "Holiday",
+          "week": "Week",
+          "total": "Total"
+        }
+      },
+      "regulation_mode": {
+        "state": {
+          "hard": "Hard",
+          "soft": "Soft"
+        }
+      }
+    }
   }
 }

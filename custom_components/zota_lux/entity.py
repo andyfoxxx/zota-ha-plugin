@@ -6,34 +6,23 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import ZotaLuxHassData
-from .const import DEFAULT_MODEL, DOMAIN, MANUFACTURER
 from .coordinator import ZotaLuxCoordinator
 
-# Группы-«блоки» сущностей: main / thermostat / weather / pid
+# Логические группы сущностей (для панелей дашборда); отдельные устройства
+# больше не создаются — все сущности живут в устройстве котла.
 GROUP_MAIN = "main"
 GROUP_THERMOSTAT = "thermostat"
 GROUP_WEATHER = "weather"
 GROUP_PID = "pid"
 
-GROUP_MODELS = {
-    GROUP_THERMOSTAT: "Термостат",
-    GROUP_WEATHER: "Погодозависимое регулирование",
-    GROUP_PID: "PID-регулятор",
-}
-
 
 def device_info_for(data: ZotaLuxHassData, group: str) -> DeviceInfo:
-    """Device info of the given entity group (sub-device of the boiler)."""
-    if group in (GROUP_MAIN, None):
-        return data.device_info
-    uid = data.unique_id
-    return DeviceInfo(
-        identifiers={(DOMAIN, f"{uid}_{group}")},
-        name=GROUP_MODELS[group],
-        manufacturer=MANUFACTURER,
-        model=f"{DEFAULT_MODEL} — {GROUP_MODELS[group]}",
-        via_device=(DOMAIN, uid),
-    )
+    """Device info for entities: всё в одном устройстве котла.
+
+    Группы (thermostat/weather/pid) не создают отдельных устройств —
+    сущности просто именуются по блокам и собираются в панели дашборда.
+    """
+    return data.device_info
 
 
 class ZotaLuxEntity(CoordinatorEntity[ZotaLuxCoordinator]):
