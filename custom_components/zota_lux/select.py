@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry, entity_registry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ZotaLuxHassData
@@ -122,7 +123,7 @@ async def async_setup_entry(
 class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
     """Выбор датчика температуры для ПИД прямо из устройства котла.
 
-    В списке — все температурные датчики Home Assistant.
+    В списке — понятные имена («Устройство · Датчик»), а не entity_id.
     """
 
     _attr_name = "ПИД: датчик температуры"
@@ -135,25 +136,64 @@ class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
         super().__init__(data, "pid")
         self._attr_unique_id = f"{data.unique_id}_pid_sensor"
 
+    def _sensors(self) -> list[tuple[str, str]]:
+        """Пары (читаемая подпись, entity_id) для температурных датчиков."""
+        ent_reg = entity_registry.async_get(self.hass)
+        dev_reg = device_registry.async_get(self.hass)
+
+        items: list[tuple[str, str]] = []
+        for entry in ent_reg.entities.values():
+            if entry.domain != "sensor" or entry.disabled_by is not None:
+                continue
+            state = self.hass.states.get(entry.entity_id)
+            dev_class = entry.original_device_class or (
+                state.attributes.get("device_class") if state else None
+            )
+            if dev_class != "temperature":
+                continue
+
+            name = entry.name or entry.original_name or entry.entity_id
+            label = name
+            if entry.device_id:
+                device = dev_reg.async_get(entry.device_id)
+                if device is not None:
+                    dev_name = device.name_by_user or device.name or ""
+                    if dev_name:
+                        label = f"{dev_name} · {name}"
+            items.append((label, entry.entity_id))
+
+        # подписи должны быть уникальными для select
+        seen: dict[str, int] = {}
+        out: list[tuple[str, str]] = []
+        for label, eid in sorted(items):
+            count = seen.get(label, 0)
+            seen[label] = count + 1
+            if count:
+                label = f"{label} ({count + 1})"
+            out.append((label, eid))
+        return out
+
     @property
     def options(self) -> list[str]:
-        """Все датчики температуры, доступные в HA."""
-        out: list[str] = []
-        for ent_id in self.hass.states.async_entity_ids("sensor"):
-            state = self.hass.states.get(ent_id)
-            if state is not None and state.attributes.get("device_class") == "temperature":
-                out.append(ent_id)
-        return sorted(out)
+        return [label for label, _ in self._sensors()]
 
     @property
     def current_option(self) -> str | None:
-        return self.data.regulator.pid_sensor
+        sensor = self.data.regulator.pid_sensor
+        for label, eid in self._sensors():
+            if eid == sensor:
+                return label
+        return None
 
     async def async_select_option(self, option: str) -> None:
-        self.data.regulator.pid_sensor = option
-        self.data.regulator.pid.reset()
-        self.data.save_pid_options()
-        self.async_write_ha_state()
+        for label, eid in self._sensors():
+            if label == option:
+                self.data.regulator.pid_sensor = eid
+                self.data.regulator.pid.reset()
+                self.data.save_pid_options()
+                self.async_write_ha_state()
+                return
+        raise HomeAssistantError(f"Датчик «{option}» не найден")
 
 
 class ZotaLuxSelect(ZotaLuxEntity, SelectEntity):
