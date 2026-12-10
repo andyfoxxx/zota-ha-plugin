@@ -130,12 +130,15 @@ class ZotaLuxOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data={})
 
         opts = self.config_entry.options
+        sensor_default = opts.get(OPT_PID_SENSOR) or None
+        sensor_key = (
+            vol.Required(OPT_PID_SENSOR, default=sensor_default)
+            if sensor_default
+            else vol.Required(OPT_PID_SENSOR)
+        )
         schema = vol.Schema(
             {
-                vol.Required(
-                    OPT_PID_SENSOR,
-                    default=opts.get(OPT_PID_SENSOR, ""),
-                ): EntitySelector(
+                sensor_key: EntitySelector(
                     EntitySelectorConfig(domain="sensor", device_class="temperature")
                 ),
                 vol.Required(

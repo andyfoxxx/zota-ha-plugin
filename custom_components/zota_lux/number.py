@@ -114,6 +114,12 @@ def _tm_setter(
 
 # --- descriptions ----------------------------------------------------------
 
+async def _set_pid_setpoint(data: ZotaLuxHassData, value: float) -> None:
+    """Уставка ПИД хранится в options записи конфигурации."""
+    data.regulator.pid.params.setpoint = float(value)
+    data.save_pid_options()
+
+
 NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ZotaNumberEntityDescription(
         key="coolant_setpoint",
@@ -385,10 +391,6 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
 )
 
 
-async def _set_pid_setpoint(data: ZotaLuxHassData, value: float) -> None:
-    """Уставка ПИД хранится в options записи конфигурации."""
-    data.regulator.pid.params.setpoint = float(value)
-    data.save_pid_options()
 
 
 async def async_setup_entry(
