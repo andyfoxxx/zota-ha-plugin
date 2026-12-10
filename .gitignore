@@ -1,0 +1,16 @@
+# Reverse-engineering artifacts (large binaries, third-party code)
+tools/re/
+
+# Captures contain private traffic dumps
+captures/*.pcap
+captures/*.har
+
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/

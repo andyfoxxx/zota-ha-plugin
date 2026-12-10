@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ZOTA Lux (ZOTA LAN module)",
+        "description": "Connect to the ZOTA LAN module over your local network. Boiler ID and network password are optional: the local access needs only the IP address.",
+        "data": {
+          "host": "Module IP address",
+          "port": "TCP port",
+          "boiler_id": "Boiler ID (optional)",
+          "password": "Network password (optional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the module",
+      "protocol_error": "The module answered unexpectedly",
+      "unknown": "Unexpected error"
+    }
+  }
+}
