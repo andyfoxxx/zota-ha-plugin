@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry, entity_registry
+from homeassistant.helpers import area_registry, device_registry, entity_registry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ZotaLuxHassData
@@ -137,9 +137,13 @@ class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
         self._attr_unique_id = f"{data.unique_id}_pid_sensor"
 
     def _sensors(self) -> list[tuple[str, str]]:
-        """Пары (читаемая подпись, entity_id) для температурных датчиков."""
+        """Пары (читаемая подпись, entity_id) для температурных датчиков.
+
+        Подпись: «Помещение · Устройство · Датчик».
+        """
         ent_reg = entity_registry.async_get(self.hass)
         dev_reg = device_registry.async_get(self.hass)
+        area_reg = area_registry.async_get(self.hass)
 
         items: list[tuple[str, str]] = []
         for entry in ent_reg.entities.values():
@@ -153,13 +157,25 @@ class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
                 continue
 
             name = entry.name or entry.original_name or entry.entity_id
-            label = name
-            if entry.device_id:
-                device = dev_reg.async_get(entry.device_id)
-                if device is not None:
-                    dev_name = device.name_by_user or device.name or ""
-                    if dev_name:
-                        label = f"{dev_name} · {name}"
+            device = dev_reg.async_get(entry.device_id) if entry.device_id else None
+            dev_name = (device.name_by_user or device.name or "") if device else ""
+
+            # помещение: сначала у сущности, затем у устройства
+            area_name = ""
+            area_id = entry.area_id or (device.area_id if device else None)
+            if area_id:
+                area = area_reg.async_get_area(area_id)
+                if area is not None:
+                    area_name = area.name
+
+            parts: list[str] = []
+            if area_name:
+                parts.append(area_name)
+            if dev_name and dev_name != name:
+                parts.append(dev_name)
+            parts.append(name)
+            label = " · ".join(parts)
+
             items.append((label, entry.entity_id))
 
         # подписи должны быть уникальными для select
