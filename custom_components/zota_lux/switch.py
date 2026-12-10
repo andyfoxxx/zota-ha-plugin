@@ -2,18 +2,169 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
-from homeassistant.components.switch import SwitchEntity
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ZotaLuxHassData
 from .api import ZotaProtocolError
+from .api.model import ZotaState
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
+
+DEFAULT_WEATHER_COEFF = 25
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZotaSwitchEntityDescription(SwitchEntityDescription):
+    """Switch bound to :class:`ZotaState` and a client setter."""
+
+    is_on_fn: Callable[[ZotaState], bool]
+    set_fn: Callable[[ZotaLuxHassData, bool], Awaitable[None]]
+
+
+def _misc_byte(state: ZotaState) -> int:
+    """Собрать байт MiscCfg из текущего состояния."""
+    misc = state.misc
+    value = 0
+    if misc.use_on_delay:
+        value |= 0x01
+    if misc.fine_regulation:
+        value |= 0x02
+    if misc.add_del_num_allow:
+        value |= 0x04
+    if misc.use_level_sensor:
+        value |= 0x08
+    if misc.use_at_neg_t_water:
+        value |= 0x10
+    if misc.use_relay_overheat:
+        value |= 0x20
+    return value
+
+
+def _misc_setter(mask: int, attr: str) -> Callable[[ZotaLuxHassData, bool], Awaitable[None]]:
+    async def _set(data: ZotaLuxHassData, on: bool) -> None:
+        value = _misc_byte(data.state)
+        value = (value | mask) if on else (value & ~mask)
+        setattr(data.state.misc, attr, on)  # оптимистично, чтобы byte собрался верно
+        await data.client.set_misc_cfg(value)
+
+    return _set
+
+
+async def _set_power(data: ZotaLuxHassData, on: bool) -> None:
+    if on:
+        await data.client.set_power(3 if data.state.states.power_set == 0 else data.state.states.power_set)
+    else:
+        await data.client.set_power(0)
+
+
+async def _set_weather(data: ZotaLuxHassData, on: bool) -> None:
+    weather = data.state.weather
+    coeff = weather.coeff if on and weather.coeff > 0 else (
+        DEFAULT_WEATHER_COEFF if on else 0
+    )
+    await data.client.set_weather_cfg(coeff, weather.air_ust)
+
+
+async def _set_water_warn(data: ZotaLuxHassData, on: bool) -> None:
+    misc = data.state.misc
+    await data.client.set_low_water_warn(on, misc.low_water_warn)
+
+
+async def _set_pump_constant(data: ZotaLuxHassData, on: bool) -> None:
+    # 0 = насос работает постоянно, иначе таймаут выключения (мин)
+    await data.client.set_pump_timeout(0 if on else 1)
+
+
+SWITCHES: tuple[ZotaSwitchEntityDescription, ...] = (
+    ZotaSwitchEntityDescription(
+        key="boiler_power",
+        translation_key="boiler_power",
+        name="Котёл",
+        icon="mdi:power",
+        is_on_fn=lambda s: s.states.power_set > 0,
+        set_fn=_set_power,
+    ),
+    ZotaSwitchEntityDescription(
+        key="weather_enable",
+        translation_key="weather_enable",
+        name="Погодозависимое регулирование",
+        icon="mdi:weather-partly-cloudy",
+        is_on_fn=lambda s: s.weather.enabled,
+        set_fn=_set_weather,
+    ),
+    ZotaSwitchEntityDescription(
+        key="low_water_warn_enable",
+        translation_key="low_water_warn_enable",
+        name="Предупреждение о низкой температуре",
+        icon="mdi:thermometer-alert",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.low_water_warn_enabled,
+        set_fn=_set_water_warn,
+    ),
+    ZotaSwitchEntityDescription(
+        key="pump_constant",
+        translation_key="pump_constant",
+        name="Насос: постоянная работа",
+        icon="mdi:pump",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.pump_timeout == 0,
+        set_fn=_set_pump_constant,
+    ),
+    ZotaSwitchEntityDescription(
+        key="use_on_delay",
+        translation_key="use_on_delay",
+        name="Задержка включения реле",
+        icon="mdi:timer-outline",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.use_on_delay,
+        set_fn=_misc_setter(0x01, "use_on_delay"),
+    ),
+    ZotaSwitchEntityDescription(
+        key="use_level_sensor",
+        translation_key="use_level_sensor",
+        name="Датчик уровня воды",
+        icon="mdi:water-alert",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.use_level_sensor,
+        set_fn=_misc_setter(0x08, "use_level_sensor"),
+    ),
+    ZotaSwitchEntityDescription(
+        key="use_at_neg_t_water",
+        translation_key="use_at_neg_t_water",
+        name="Работа при t теплоносителя ниже 0",
+        icon="mdi:snowflake-melt",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.use_at_neg_t_water,
+        set_fn=_misc_setter(0x10, "use_at_neg_t_water"),
+    ),
+    ZotaSwitchEntityDescription(
+        key="use_relay_overheat",
+        translation_key="use_relay_overheat",
+        name="Контроль перегрева реле",
+        icon="mdi:fire-alert",
+        entity_category=EntityCategory.CONFIG,
+        is_on_fn=lambda s: s.misc.use_relay_overheat,
+        set_fn=_misc_setter(0x20, "use_relay_overheat"),
+    ),
+    ZotaSwitchEntityDescription(
+        key="add_del_num_allow",
+        translation_key="add_del_num_allow",
+        name="Регистрация GSM-номеров",
+        icon="mdi:sim",
+        entity_category=EntityCategory.CONFIG,
+        entity_registry_enabled_default=False,
+        is_on_fn=lambda s: s.misc.add_del_num_allow,
+        set_fn=_misc_setter(0x04, "add_del_num_allow"),
+    ),
+)
 
 
 async def async_setup_entry(
@@ -23,38 +174,34 @@ async def async_setup_entry(
 ) -> None:
     """Set up ZOTA Lux switches."""
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([ZotaLuxPowerSwitch(data)])
+    async_add_entities(ZotaLuxSwitch(data, d) for d in SWITCHES)
 
 
-class ZotaLuxPowerSwitch(ZotaLuxEntity, SwitchEntity):
-    """Включение котла (мощность 0 ↔ запомненные ступени)."""
+class ZotaLuxSwitch(ZotaLuxEntity, SwitchEntity):
+    """Controllable flag of the boiler."""
 
-    _attr_name = "Котёл"
-    _attr_translation_key = "boiler_power"
-    _attr_icon = "mdi:power"
+    entity_description: ZotaSwitchEntityDescription
 
-    def __init__(self, data: ZotaLuxHassData) -> None:
+    def __init__(
+        self, data: ZotaLuxHassData, description: ZotaSwitchEntityDescription
+    ) -> None:
         super().__init__(data)
-        self._attr_unique_id = f"{data.unique_id}_power"
-        self._restore_power = 3
+        self.entity_description = description
+        self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
     def is_on(self) -> bool:
-        return self.data.state.states.power_set > 0
+        return self.entity_description.is_on_fn(self.data.state)
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    async def _set(self, on: bool) -> None:
         try:
-            await self.data.client.set_power(self._restore_power or 3)
+            await self.entity_description.set_fn(self.data, on)
         except ZotaProtocolError as err:
-            raise HomeAssistantError(f"Не удалось включить котёл: {err}") from err
+            raise HomeAssistantError(f"Не удалось записать значение: {err}") from err
         await self.data.coordinator.async_request_refresh()
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
-        power = self.data.state.states.power_set
-        if power > 0:
-            self._restore_power = power
-        try:
-            await self.data.client.set_power(0)
-        except ZotaProtocolError as err:
-            raise HomeAssistantError(f"Не удалось выключить котёл: {err}") from err
-        await self.data.coordinator.async_request_refresh()
+    async def async_turn_on(self, **kwargs) -> None:  # noqa: ANN003
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs) -> None:  # noqa: ANN003
+        await self._set(False)

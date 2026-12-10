@@ -31,6 +31,7 @@ CLOUD_BASE_URL: Final = "http://control.zota.ru:81"
 # --- Platforms -------------------------------------------------------------
 PLATFORMS: Final = [
     "binary_sensor",
+    "button",
     "climate",
     "event",
     "number",

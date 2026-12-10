@@ -65,9 +65,13 @@ class Alarms:
 
 @dataclass(slots=True)
 class WeatherConfig:
-    """Погодозависимое регулирование."""
+    """Погодозависимое регулирование.
 
-    enabled: bool = False  # активно в данный момент
+    Включение кодируется коэффициентом: coeff == 0 — выключено (как в ZOTA Net).
+    """
+
+    enabled: bool = False  # coeff > 0
+    active: bool = False  # котёл реально использует погоду (states.weather_active)
     coeff: int = 0  # коэффициент (0..60)
     air_ust: int = 0  # заданная t воздуха при +? °C (5..35)
 
@@ -86,7 +90,8 @@ class MiscConfig:
     low_water_warn: int = 0  # °C
     tcorr_room: int = 0  # коррекция датчика воздуха, °C
     tcorr_outdoor: int = 0  # коррекция датчика улицы, °C
-    pump_timeout: int = 0  # таймаут насоса, мин
+    tcorr_limit: int = 5  # допустимая коррекция ±, °C (поле limits)
+    pump_timeout: int = 0  # таймаут насоса, мин (0 = постоянная работа)
 
 
 @dataclass(slots=True)
@@ -98,6 +103,19 @@ class BoilerInfo:
     firmware: str = ""
     name: str = ""
     serial: str = ""
+
+
+@dataclass(slots=True)
+class ThermostatSchedule:
+    """Расписание термостата (GET_TMSTAT)."""
+
+    version: int = 0
+    mode: int = 0  # 0 NU, 1 WORKDAY, 2 HOLIDAY, 3 WEEK, 4 TOTAL
+    periods_workday: list[tuple[int, int]] = field(default_factory=list)
+    t_air_workday: int = 30
+    periods_holiday: list[tuple[int, int]] = field(default_factory=list)
+    t_air_holiday: int = 30
+    available: bool = False  # данные получены
 
 
 @dataclass(slots=True)
@@ -122,5 +140,6 @@ class ZotaState:
     alarms: Alarms = field(default_factory=Alarms)
     weather: WeatherConfig = field(default_factory=WeatherConfig)
     misc: MiscConfig = field(default_factory=MiscConfig)
+    thermostat: ThermostatSchedule = field(default_factory=ThermostatSchedule)
     datetime: DateTime = field(default_factory=DateTime)
     connected: bool = False

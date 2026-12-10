@@ -20,15 +20,19 @@ from .api.protocol import (
     AIR_MIN,
     LOW_WATER_WARN_MAX,
     LOW_WATER_WARN_MIN,
-    POWER_MAX,
-    POWER_MIN,
     PUMP_TOUT_MAX,
     PUMP_TOUT_MIN,
     WATER_MAX,
     WATER_MIN,
+    WEATHER_COEFF_MAX,
+    WEATHER_COEFF_MIN,
+    WEATHER_OAIR_MAX,
+    WEATHER_OAIR_MIN,
 )
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
+
+HOUR_MIN, HOUR_MAX = 0, 23
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -37,6 +41,12 @@ class ZotaNumberEntityDescription(NumberEntityDescription):
 
     value_fn: Callable[[ZotaState], float | None]
     set_fn: Callable[[ZotaLuxHassData, float], Awaitable[None]]
+    min_fn: Callable[[ZotaState], float] | None = None
+    max_fn: Callable[[ZotaState], float] | None = None
+    step_fn: Callable[[ZotaState], float] | None = None
+
+
+# --- setters ---------------------------------------------------------------
 
 
 async def _set_coolant(data: ZotaLuxHassData, value: float) -> None:
@@ -47,8 +57,33 @@ async def _set_room(data: ZotaLuxHassData, value: float) -> None:
     await data.client.set_room_setpoint(int(value))
 
 
-async def _set_power(data: ZotaLuxHassData, value: float) -> None:
-    await data.client.set_power(int(value))
+def _power_step(state: ZotaState) -> float:
+    """Ступень в кВт: номинальная мощность / 3 ступени."""
+    return round((state.info.power_kw or 3.0) / 3, 1)
+
+
+async def _set_power_kw(data: ZotaLuxHassData, value: float) -> None:
+    step = _power_step(data.state)
+    stages = max(0, min(3, round(value / step)))
+    await data.client.set_power(stages)
+
+
+async def _set_weather_coeff(data: ZotaLuxHassData, value: float) -> None:
+    coeff = int(value)
+    await data.client.set_weather_cfg(coeff, data.state.weather.air_ust)
+
+
+async def _set_weather_air(data: ZotaLuxHassData, value: float) -> None:
+    coeff = data.state.weather.coeff or 25  # включаем погоду с коэффициентом по умолчанию
+    await data.client.set_weather_cfg(coeff, int(value))
+
+
+async def _set_tcorr_room(data: ZotaLuxHassData, value: float) -> None:
+    await data.client.set_tcorr(int(value), data.state.misc.tcorr_outdoor)
+
+
+async def _set_tcorr_outdoor(data: ZotaLuxHassData, value: float) -> None:
+    await data.client.set_tcorr(data.state.misc.tcorr_room, int(value))
 
 
 async def _set_pump_tout(data: ZotaLuxHassData, value: float) -> None:
@@ -61,6 +96,21 @@ async def _set_low_water_warn(data: ZotaLuxHassData, value: float) -> None:
         state.misc.low_water_warn_enabled, int(value)
     )
 
+
+def _tm_setter(
+    modify: Callable[["object", float], None],
+) -> Callable[[ZotaLuxHassData, float], Awaitable[None]]:
+    """Создаёт setter расписания термостата: читает текущее, меняет поле, пишет."""
+
+    async def _set(data: ZotaLuxHassData, value: float) -> None:
+        tm = await data.client.get_tmstate()
+        modify(tm, value)
+        await data.client.set_thermostat(tm)
+
+    return _set
+
+
+# --- descriptions ----------------------------------------------------------
 
 NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ZotaNumberEntityDescription(
@@ -90,29 +140,91 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
         set_fn=_set_room,
     ),
     ZotaNumberEntityDescription(
-        key="power_stages",
-        translation_key="power_stages",
+        key="power_kw",
+        translation_key="power_kw",
         name="Мощность",
-        icon="mdi:stairs",
-        native_min_value=POWER_MIN,
-        native_max_value=POWER_MAX,
+        icon="mdi:flash",
+        native_unit_of_measurement="kW",
+        native_min_value=0,
+        native_max_value=9,
+        native_step=3,
+        mode=NumberMode.SLIDER,
+        value_fn=lambda s: round(s.states.power_set * _power_step(s), 1),
+        set_fn=_set_power_kw,
+        max_fn=lambda s: s.info.power_kw or 9.0,
+        step_fn=_power_step,
+    ),
+    ZotaNumberEntityDescription(
+        key="weather_coeff",
+        translation_key="weather_coeff",
+        name="Погодозависимое: коэффициент",
+        icon="mdi:weather-snowy",
+        entity_category=EntityCategory.CONFIG,
+        native_min_value=WEATHER_COEFF_MIN,
+        native_max_value=WEATHER_COEFF_MAX,
         native_step=1,
         mode=NumberMode.SLIDER,
-        value_fn=lambda s: s.states.power_set,
-        set_fn=_set_power,
+        value_fn=lambda s: s.weather.coeff,
+        set_fn=_set_weather_coeff,
+    ),
+    ZotaNumberEntityDescription(
+        key="weather_air",
+        translation_key="weather_air",
+        name="Погодозависимое: заданная t помещения",
+        icon="mdi:home-thermometer",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=WEATHER_OAIR_MIN,
+        native_max_value=WEATHER_OAIR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.weather.air_ust,
+        set_fn=_set_weather_air,
+    ),
+    ZotaNumberEntityDescription(
+        key="tcorr_room",
+        translation_key="tcorr_room",
+        name="Коррекция датчика воздуха",
+        icon="mdi:thermometer-lines",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=-5,
+        native_max_value=5,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.misc.tcorr_room,
+        set_fn=_set_tcorr_room,
+        min_fn=lambda s: -s.misc.tcorr_limit,
+        max_fn=lambda s: s.misc.tcorr_limit,
+    ),
+    ZotaNumberEntityDescription(
+        key="tcorr_outdoor",
+        translation_key="tcorr_outdoor",
+        name="Коррекция датчика улицы",
+        icon="mdi:thermometer-lines",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=-5,
+        native_max_value=5,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.misc.tcorr_outdoor,
+        set_fn=_set_tcorr_outdoor,
+        min_fn=lambda s: -s.misc.tcorr_limit,
+        max_fn=lambda s: s.misc.tcorr_limit,
     ),
     ZotaNumberEntityDescription(
         key="pump_timeout",
         translation_key="pump_timeout",
-        name="Таймаут насоса",
+        name="Таймаут выключения насоса",
         icon="mdi:pump",
         entity_category=EntityCategory.CONFIG,
         native_unit_of_measurement=UnitOfTime.MINUTES,
-        native_min_value=PUMP_TOUT_MIN,
+        native_min_value=PUMP_TOUT_MIN + 1,
         native_max_value=PUMP_TOUT_MAX,
         native_step=1,
         mode=NumberMode.BOX,
-        value_fn=lambda s: s.misc.pump_timeout,
+        value_fn=lambda s: s.misc.pump_timeout or None,
         set_fn=_set_pump_tout,
     ),
     ZotaNumberEntityDescription(
@@ -128,6 +240,120 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
         mode=NumberMode.BOX,
         value_fn=lambda s: s.misc.low_water_warn,
         set_fn=_set_low_water_warn,
+    ),
+    # --- термостат: рабочий день (2 интервала) ---
+    ZotaNumberEntityDescription(
+        key="tm_workday_temp",
+        translation_key="tm_workday_temp",
+        name="Термостат (рабочий день): температура",
+        icon="mdi:thermometer",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=AIR_MIN,
+        native_max_value=AIR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.t_air_workday,
+        set_fn=_tm_setter(lambda tm, v: setattr(tm, "t_air_workday", int(v))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_workday_begin1",
+        translation_key="tm_workday_begin1",
+        name="Термостат (рабочий день): начало 1",
+        icon="mdi:clock-start",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_workday[0][0] if s.thermostat.periods_workday else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_workday.__setitem__(0, (int(v), tm.periods_workday[0][1]))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_workday_end1",
+        translation_key="tm_workday_end1",
+        name="Термостат (рабочий день): конец 1",
+        icon="mdi:clock-end",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_workday[0][1] if s.thermostat.periods_workday else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_workday.__setitem__(0, (tm.periods_workday[0][0], int(v)))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_workday_begin2",
+        translation_key="tm_workday_begin2",
+        name="Термостат (рабочий день): начало 2",
+        icon="mdi:clock-start",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_workday[1][0] if len(s.thermostat.periods_workday) > 1 else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_workday.__setitem__(1, (int(v), tm.periods_workday[1][1]))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_workday_end2",
+        translation_key="tm_workday_end2",
+        name="Термостат (рабочий день): конец 2",
+        icon="mdi:clock-end",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_workday[1][1] if len(s.thermostat.periods_workday) > 1 else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_workday.__setitem__(1, (tm.periods_workday[1][0], int(v)))),
+    ),
+    # --- термостат: выходной (1 интервал) ---
+    ZotaNumberEntityDescription(
+        key="tm_holiday_temp",
+        translation_key="tm_holiday_temp",
+        name="Термостат (выходной): температура",
+        icon="mdi:thermometer",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=AIR_MIN,
+        native_max_value=AIR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.t_air_holiday,
+        set_fn=_tm_setter(lambda tm, v: setattr(tm, "t_air_holiday", int(v))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_holiday_begin",
+        translation_key="tm_holiday_begin",
+        name="Термостат (выходной): начало",
+        icon="mdi:clock-start",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_holiday[0][0] if s.thermostat.periods_holiday else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_holiday.__setitem__(0, (int(v), tm.periods_holiday[0][1]))),
+    ),
+    ZotaNumberEntityDescription(
+        key="tm_holiday_end",
+        translation_key="tm_holiday_end",
+        name="Термостат (выходной): конец",
+        icon="mdi:clock-end",
+        entity_category=EntityCategory.CONFIG,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=HOUR_MIN,
+        native_max_value=HOUR_MAX,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: s.thermostat.periods_holiday[0][1] if s.thermostat.periods_holiday else None,
+        set_fn=_tm_setter(lambda tm, v: tm.periods_holiday.__setitem__(0, (tm.periods_holiday[0][0], int(v)))),
     ),
 )
 
@@ -155,12 +381,30 @@ class ZotaLuxNumber(ZotaLuxEntity, NumberEntity):
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
+    def native_min_value(self) -> float:
+        if self.entity_description.min_fn:
+            return self.entity_description.min_fn(self.data.state)
+        return self.entity_description.native_min_value  # type: ignore[return-value]
+
+    @property
+    def native_max_value(self) -> float:
+        if self.entity_description.max_fn:
+            return self.entity_description.max_fn(self.data.state)
+        return self.entity_description.native_max_value  # type: ignore[return-value]
+
+    @property
+    def native_step(self) -> float:
+        if self.entity_description.step_fn:
+            return self.entity_description.step_fn(self.data.state)
+        return self.entity_description.native_step  # type: ignore[return-value]
+
+    @property
     def native_value(self) -> float | None:
         return self.entity_description.value_fn(self.data.state)
 
     async def async_set_native_value(self, value: float) -> None:
         try:
             await self.entity_description.set_fn(self.data, value)
-        except ZotaProtocolError as err:
+        except (ZotaProtocolError, IndexError) as err:
             raise HomeAssistantError(f"Не удалось записать значение: {err}") from err
         await self.data.coordinator.async_request_refresh()

@@ -1,28 +1,84 @@
-"""Select entities for ZOTA Lux (thermostat mode)."""
+"""Select entities for ZOTA Lux (thermostat mode, regulation mode)."""
 
 from __future__ import annotations
 
-from homeassistant.components.select import SelectEntity
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ZotaLuxHassData
 from .api import ZotaProtocolError
-from .api.protocol import TmState
+from .api.model import ZotaState
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
 
 # Define$ThermostatMode
-MODES = {
+THERMOSTAT_MODES = {
     "nu": 0,  # термостат отключён
     "workday": 1,  # рабочий день
     "holiday": 2,  # выходной
     "week": 3,  # неделя
     "total": 4,  # общий
 }
-MODE_NAMES = {v: k for k, v in MODES.items()}
+THERMOSTAT_MODE_NAMES = {v: k for k, v in THERMOSTAT_MODES.items()}
+
+# Define$Control — режим регулирования (MiscCfg.fineRegul)
+REGULATION_MODES = {"hard": 0, "soft": 1}
+
+
+@dataclass(frozen=True, kw_only=True)
+class ZotaSelectEntityDescription(SelectEntityDescription):
+    """Select bound to :class:`ZotaState` and a client setter."""
+
+    value_fn: Callable[[ZotaState], str | None]
+    set_fn: Callable[[ZotaLuxHassData, str], Awaitable[None]]
+
+
+async def _set_thermostat_mode(data: ZotaLuxHassData, option: str) -> None:
+    tm = await data.client.get_tmstate()
+    tm.mode = THERMOSTAT_MODES[option]
+    await data.client.set_thermostat(tm)
+
+
+async def _set_regulation_mode(data: ZotaLuxHassData, option: str) -> None:
+    from .switch import _misc_byte  # локальный импорт, чтобы не дублировать
+
+    value = _misc_byte(data.state)
+    if REGULATION_MODES[option]:
+        value |= 0x02
+    else:
+        value &= ~0x02
+    data.state.misc.fine_regulation = bool(REGULATION_MODES[option])
+    await data.client.set_misc_cfg(value)
+
+
+SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
+    ZotaSelectEntityDescription(
+        key="thermostat_mode",
+        translation_key="thermostat_mode",
+        name="Режим термостата",
+        icon="mdi:thermostat",
+        options=list(THERMOSTAT_MODES),
+        value_fn=lambda s: THERMOSTAT_MODE_NAMES.get(s.states.thermostat_mode),
+        set_fn=_set_thermostat_mode,
+    ),
+    ZotaSelectEntityDescription(
+        key="regulation_mode",
+        translation_key="regulation_mode",
+        name="Режим регулирования",
+        icon="mdi:tune-vertical",
+        entity_category=EntityCategory.CONFIG,
+        options=list(REGULATION_MODES),
+        value_fn=lambda s: "soft" if s.misc.fine_regulation else "hard",
+        set_fn=_set_regulation_mode,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -32,32 +88,28 @@ async def async_setup_entry(
 ) -> None:
     """Set up ZOTA Lux select entities."""
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([ZotaLuxThermostatMode(data)])
+    async_add_entities(ZotaLuxSelect(data, d) for d in SELECTS)
 
 
-class ZotaLuxThermostatMode(ZotaLuxEntity, SelectEntity):
-    """Режим термостата котла."""
+class ZotaLuxSelect(ZotaLuxEntity, SelectEntity):
+    """Selectable option of the boiler."""
 
-    _attr_name = "Режим термостата"
-    _attr_translation_key = "thermostat_mode"
-    _attr_options = list(MODES)
+    entity_description: ZotaSelectEntityDescription
 
-    def __init__(self, data: ZotaLuxHassData) -> None:
+    def __init__(
+        self, data: ZotaLuxHassData, description: ZotaSelectEntityDescription
+    ) -> None:
         super().__init__(data)
-        self._attr_unique_id = f"{data.unique_id}_thermostat_mode"
+        self.entity_description = description
+        self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
     def current_option(self) -> str | None:
-        return MODE_NAMES.get(self.data.state.states.thermostat_mode)
+        return self.entity_description.value_fn(self.data.state)
 
     async def async_select_option(self, option: str) -> None:
-        mode = MODES.get(option)
-        if mode is None:
-            raise HomeAssistantError(f"Неизвестный режим: {option}")
         try:
-            tm = await self.data.client.get_tmstate()
-            tm.mode = mode
-            await self.data.client.set_thermostat(tm)
-        except ZotaProtocolError as err:
-            raise HomeAssistantError(f"Не удалось записать режим: {err}") from err
+            await self.entity_description.set_fn(self.data, option)
+        except (ZotaProtocolError, KeyError) as err:
+            raise HomeAssistantError(f"Не удалось записать значение: {err}") from err
         await self.data.coordinator.async_request_refresh()

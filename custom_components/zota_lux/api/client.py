@@ -14,6 +14,7 @@ from .model import (
     Setpoints,
     States,
     Temperatures,
+    ThermostatSchedule,
     WeatherConfig,
     ZotaState,
 )
@@ -73,7 +74,8 @@ def _state_from_data(data: proto.LuxData, info: BoilerInfo) -> ZotaState:
 
     misc = data.misc
     state.weather = WeatherConfig(
-        enabled=bool(data.states.get("weather_active")),
+        enabled=data.weather_coeff > 0,
+        active=bool(data.states.get("weather_active")),
         coeff=data.weather_coeff,
         air_ust=data.weather_air_ust,
     )
@@ -88,6 +90,7 @@ def _state_from_data(data: proto.LuxData, info: BoilerInfo) -> ZotaState:
         low_water_warn=data.water_warn_low,
         tcorr_room=data.tcorr_air,
         tcorr_outdoor=data.tcorr_o_air,
+        tcorr_limit=data.limits or 5,
         pump_timeout=data.pump_off_tout,
     )
     state.datetime = DateTime(
@@ -191,7 +194,23 @@ class ZotaClient:
             proto.Command.GET_BOILER_DATA,
         )
         data = proto.LuxData.parse(rest)
-        return _state_from_data(data, self._info)
+        state = _state_from_data(data, self._info)
+
+        # расписание термостата (GET_TMSTAT) — дополняем снимок
+        try:
+            tm = await self.get_tmstate()
+            state.thermostat = ThermostatSchedule(
+                version=tm.version,
+                mode=tm.mode,
+                periods_workday=tm.periods_workday,
+                t_air_workday=tm.t_air_workday,
+                periods_holiday=tm.periods_holiday,
+                t_air_holiday=tm.t_air_holiday,
+                available=True,
+            )
+        except Exception as err:  # noqa: BLE001 — расписание не критично
+            _LOGGER.debug("GET_TMSTAT failed: %s", err)
+        return state
 
     async def get_tmstate(self) -> proto.TmState:
         rest = await self._command(
