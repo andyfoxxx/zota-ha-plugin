@@ -29,7 +29,7 @@
           "pid_kp": "Kp (proportional)",
           "pid_ki": "Ki (integral)",
           "pid_kd": "Kd (derivative)",
-          "pid_min_hold": "Minimum stage change interval, s"
+          "pid_min_hold": "Minimum boiler on/off interval, s"
         }
       }
     }

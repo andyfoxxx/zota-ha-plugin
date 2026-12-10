@@ -449,7 +449,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ZotaNumberEntityDescription(
         key="pid_min_hold",
         translation_key="pid_min_hold",
-        name="ПИД: интервал смены ступени",
+        name="ПИД: интервал вкл/выкл",
         icon="mdi:timer-outline",
         entity_category=EntityCategory.CONFIG,
         device_group="pid",

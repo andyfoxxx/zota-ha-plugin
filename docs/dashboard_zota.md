@@ -64,7 +64,7 @@ sections:
           - entity: number.boilernaia_zota_lux_pid_kd_proizvodnaia
             name: Kd
           - entity: number.boilernaia_zota_lux_pid_interval_smeny_stupeni
-            name: Интервал смены ступени
+            name: Интервал вкл/выкл
   - type: grid
     title: Погодозависимое
     cards:
