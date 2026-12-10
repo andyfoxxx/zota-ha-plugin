@@ -25,8 +25,10 @@ DEFAULT_WEATHER_COEFF = 25
 class ZotaSwitchEntityDescription(SwitchEntityDescription):
     """Switch bound to :class:`ZotaState` and a client setter."""
 
-    is_on_fn: Callable[[ZotaState], bool]
+    is_on_fn: Callable[[ZotaState], bool] | None = None
+    is_on_data_fn: Callable[[ZotaLuxHassData], bool] | None = None
     set_fn: Callable[[ZotaLuxHassData, bool], Awaitable[None]]
+    device_group: str | None = None
 
 
 def _misc_byte(state: ZotaState) -> int:
@@ -66,11 +68,27 @@ async def _set_power(data: ZotaLuxHassData, on: bool) -> None:
 
 
 async def _set_weather(data: ZotaLuxHassData, on: bool) -> None:
-    weather = data.state.weather
-    coeff = weather.coeff if on and weather.coeff > 0 else (
-        DEFAULT_WEATHER_COEFF if on else 0
-    )
-    await data.client.set_weather_cfg(coeff, weather.air_ust)
+    """Погодозависимое вкл/выкл через общий режим регулирования.
+
+    Ключевой момент: переключатель и select «Способ регулирования» управляют
+    ОДНИМ состоянием — режимом, поэтому двойного управления нет.
+    """
+    from .regulator import RegulationMode
+
+    state = data.state
+    if on:
+        await data.regulator.set_mode(
+            RegulationMode.WEATHER,
+            weather_coeff=state.weather.coeff,
+            weather_air=state.weather.air_ust,
+        )
+    elif data.regulator.mode == RegulationMode.WEATHER:
+        await data.regulator.set_mode(
+            RegulationMode.COOLANT,
+            weather_coeff=state.weather.coeff,
+            weather_air=state.weather.air_ust,
+        )
+    data.save_pid_options()
 
 
 async def _set_water_warn(data: ZotaLuxHassData, on: bool) -> None:
@@ -97,7 +115,8 @@ SWITCHES: tuple[ZotaSwitchEntityDescription, ...] = (
         translation_key="weather_enable",
         name="Погодозависимое регулирование",
         icon="mdi:weather-partly-cloudy",
-        is_on_fn=lambda s: s.weather.enabled,
+        device_group="weather",
+        is_on_data_fn=lambda d: d.regulator.mode.value == "weather",
         set_fn=_set_weather,
     ),
     ZotaSwitchEntityDescription(
@@ -185,12 +204,14 @@ class ZotaLuxSwitch(ZotaLuxEntity, SwitchEntity):
     def __init__(
         self, data: ZotaLuxHassData, description: ZotaSwitchEntityDescription
     ) -> None:
-        super().__init__(data)
+        super().__init__(data, description.device_group)
         self.entity_description = description
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
     def is_on(self) -> bool:
+        if self.entity_description.is_on_data_fn:
+            return self.entity_description.is_on_data_fn(self.data)
         return self.entity_description.is_on_fn(self.data.state)
 
     async def _set(self, on: bool) -> None:

@@ -18,12 +18,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ZotaLuxHassData
 from .api import ZotaProtocolError
-from .api.protocol import WATER_MAX, WATER_MIN
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
-
-# Запоминаем мощность перед выключением, чтобы включить обратно.
-ATTR_PREV_POWER = "prev_power"
 
 
 async def async_setup_entry(
@@ -37,14 +33,20 @@ async def async_setup_entry(
 
 
 class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
-    """Контур отопления: заданная t теплоносителя, включение/выключение мощностью."""
+    """Контур отопления.
+
+    Целевая температура следует активному способу регулирования:
+      coolant    -> заданная t теплоносителя (30..90 °C)
+      room       -> заданная t помещения (5..35 °C)
+      pid        -> заданная температура ПИД (5..35 °C)
+      weather    -> уставка по погоде (только чтение)
+      thermostat -> t расписания термостата (только чтение)
+    """
 
     _attr_name = "Отопление"
     _attr_translation_key = "heating"
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 1.0
-    _attr_min_temp = WATER_MIN
-    _attr_max_temp = WATER_MAX
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
 
@@ -54,12 +56,37 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
         self._restore_power = 3
 
     @property
+    def _mode(self) -> str:
+        return self.data.regulator.mode.value
+
+    @property
+    def min_temp(self) -> float:
+        return 30.0 if self._mode == "coolant" else 5.0
+
+    @property
+    def max_temp(self) -> float:
+        return 90.0 if self._mode == "coolant" else 35.0
+
+    @property
     def native_current_temperature(self) -> float | None:
-        return self.data.state.temperatures.coolant
+        state = self.data.state
+        if self._mode == "room":
+            return state.temperatures.room
+        return state.temperatures.coolant
 
     @property
     def native_target_temperature(self) -> float | None:
-        return self.data.state.setpoints.coolant
+        state = self.data.state
+        mode = self._mode
+        if mode == "coolant":
+            return state.setpoints.coolant
+        if mode == "room":
+            return state.setpoints.room
+        if mode == "pid":
+            return self.data.regulator.pid.params.setpoint
+        if mode == "weather":
+            return state.setpoints.weather
+        return state.setpoints.thermostat
 
     @property
     def hvac_mode(self) -> HVACMode:
@@ -75,8 +102,22 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             return
+        mode = self._mode
+        value = int(round(temp))
         try:
-            await self.data.client.set_coolant_setpoint(int(round(temp)))
+            if mode == "coolant":
+                await self.data.client.set_coolant_setpoint(value)
+            elif mode == "room":
+                await self.data.client.set_room_setpoint(value)
+            elif mode == "pid":
+                self.data.regulator.pid.params.setpoint = float(temp)
+                self.data.regulator.pid.reset()
+                self.data.save_pid_options()
+            else:
+                raise HomeAssistantError(
+                    "В этом режиме уставка задаётся расписанием/погодой — "
+                    "смените «Способ регулирования температуры» для ручной установки"
+                )
         except ZotaProtocolError as err:
             raise HomeAssistantError(f"Не удалось задать температуру: {err}") from err
         await self.data.coordinator.async_request_refresh()

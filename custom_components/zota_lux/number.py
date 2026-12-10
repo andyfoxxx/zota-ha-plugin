@@ -39,11 +39,13 @@ HOUR_MIN, HOUR_MAX = 0, 23
 class ZotaNumberEntityDescription(NumberEntityDescription):
     """Number bound to a :class:`ZotaState` field and a client setter."""
 
-    value_fn: Callable[[ZotaState], float | None]
+    value_fn: Callable[[ZotaState], float | None] | None = None
+    value_data_fn: Callable[[ZotaLuxHassData], float | None] | None = None
     set_fn: Callable[[ZotaLuxHassData, float], Awaitable[None]]
     min_fn: Callable[[ZotaState], float] | None = None
     max_fn: Callable[[ZotaState], float] | None = None
     step_fn: Callable[[ZotaState], float] | None = None
+    device_group: str | None = None
 
 
 # --- setters ---------------------------------------------------------------
@@ -112,6 +114,25 @@ def _tm_setter(
 
 # --- descriptions ----------------------------------------------------------
 
+async def _set_pid_setpoint(data: ZotaLuxHassData, value: float) -> None:
+    """Уставка ПИД хранится в options записи конфигурации."""
+    data.regulator.pid.params.setpoint = float(value)
+    data.save_pid_options()
+
+
+def _pid_param_setter(attr: str, cast=float):  # noqa: ANN001
+    async def _set(data: ZotaLuxHassData, value: float) -> None:
+        setattr(data.regulator.pid.params, attr, cast(value))
+        data.regulator.pid.reset()
+        data.save_pid_options()
+
+    return _set
+
+
+def _pid_param_value(attr: str) -> Callable[[ZotaLuxHassData], float | None]:
+    return lambda d: getattr(d.regulator.pid.params, attr)
+
+
 NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ZotaNumberEntityDescription(
         key="coolant_setpoint",
@@ -156,6 +177,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="weather_coeff",
+        device_group="weather",
         translation_key="weather_coeff",
         name="Погодозависимое: коэффициент",
         icon="mdi:weather-snowy",
@@ -169,6 +191,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="weather_air",
+        device_group="weather",
         translation_key="weather_air",
         name="Погодозависимое: заданная t помещения",
         icon="mdi:home-thermometer",
@@ -244,6 +267,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     # --- термостат: рабочий день (2 интервала) ---
     ZotaNumberEntityDescription(
         key="tm_workday_temp",
+        device_group="thermostat",
         translation_key="tm_workday_temp",
         name="Термостат (рабочий день): температура",
         icon="mdi:thermometer",
@@ -258,6 +282,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_workday_begin1",
+        device_group="thermostat",
         translation_key="tm_workday_begin1",
         name="Термостат (рабочий день): начало 1",
         icon="mdi:clock-start",
@@ -272,6 +297,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_workday_end1",
+        device_group="thermostat",
         translation_key="tm_workday_end1",
         name="Термостат (рабочий день): конец 1",
         icon="mdi:clock-end",
@@ -286,6 +312,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_workday_begin2",
+        device_group="thermostat",
         translation_key="tm_workday_begin2",
         name="Термостат (рабочий день): начало 2",
         icon="mdi:clock-start",
@@ -300,6 +327,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_workday_end2",
+        device_group="thermostat",
         translation_key="tm_workday_end2",
         name="Термостат (рабочий день): конец 2",
         icon="mdi:clock-end",
@@ -315,6 +343,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     # --- термостат: выходной (1 интервал) ---
     ZotaNumberEntityDescription(
         key="tm_holiday_temp",
+        device_group="thermostat",
         translation_key="tm_holiday_temp",
         name="Термостат (выходной): температура",
         icon="mdi:thermometer",
@@ -329,6 +358,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_holiday_begin",
+        device_group="thermostat",
         translation_key="tm_holiday_begin",
         name="Термостат (выходной): начало",
         icon="mdi:clock-start",
@@ -343,6 +373,7 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ),
     ZotaNumberEntityDescription(
         key="tm_holiday_end",
+        device_group="thermostat",
         translation_key="tm_holiday_end",
         name="Термостат (выходной): конец",
         icon="mdi:clock-end",
@@ -355,7 +386,85 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
         value_fn=lambda s: s.thermostat.periods_holiday[0][1] if s.thermostat.periods_holiday else None,
         set_fn=_tm_setter(lambda tm, v: tm.periods_holiday.__setitem__(0, (tm.periods_holiday[0][0], int(v)))),
     ),
+    ZotaNumberEntityDescription(
+        key="pid_setpoint",
+        translation_key="pid_setpoint",
+        name="Заданная температура (ПИД)",
+        icon="mdi:thermometer-check",
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=AIR_MIN,
+        native_max_value=AIR_MAX,
+        native_step=0.5,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=lambda d: d.regulator.pid.params.setpoint,
+        set_fn=_set_pid_setpoint,
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_kp",
+        translation_key="pid_kp",
+        name="ПИД: Kp",
+        icon="mdi:chart-line",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=10,
+        native_step=0.1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("kp"),
+        set_fn=_pid_param_setter("kp"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_ki",
+        translation_key="pid_ki",
+        name="ПИД: Ki",
+        icon="mdi:chart-areaspline",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=1,
+        native_step=0.0001,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("ki"),
+        set_fn=_pid_param_setter("ki"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_kd",
+        translation_key="pid_kd",
+        name="ПИД: Kd",
+        icon="mdi:chart-bell-curve",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=300,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("kd"),
+        set_fn=_pid_param_setter("kd"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_min_hold",
+        translation_key="pid_min_hold",
+        name="ПИД: интервал смены ступени",
+        icon="mdi:timer-outline",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=0,
+        native_max_value=3600,
+        native_step=10,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("min_hold"),
+        set_fn=_pid_param_setter("min_hold", int),
+    ),
 )
+
+
 
 
 async def async_setup_entry(
@@ -376,7 +485,7 @@ class ZotaLuxNumber(ZotaLuxEntity, NumberEntity):
     def __init__(
         self, data: ZotaLuxHassData, description: ZotaNumberEntityDescription
     ) -> None:
-        super().__init__(data)
+        super().__init__(data, description.device_group)
         self.entity_description = description
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
@@ -400,6 +509,8 @@ class ZotaLuxNumber(ZotaLuxEntity, NumberEntity):
 
     @property
     def native_value(self) -> float | None:
+        if self.entity_description.value_data_fn:
+            return self.entity_description.value_data_fn(self.data)
         return self.entity_description.value_fn(self.data.state)
 
     async def async_set_native_value(self, value: float) -> None:
