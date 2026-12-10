@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -23,6 +24,7 @@ from .const import (
     MANUFACTURER,
 )
 from .coordinator import ZotaLuxCoordinator
+from .regulator import RegulationManager, RegulationMode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +39,14 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
+OPT_REGULATION_MODE = "regulation_mode"
+OPT_PID_SENSOR = "pid_sensor"
+OPT_PID_SETPOINT = "pid_setpoint"
+OPT_PID_KP = "pid_kp"
+OPT_PID_KI = "pid_ki"
+OPT_PID_KD = "pid_kd"
+OPT_PID_MIN_HOLD = "pid_min_hold"
+
 
 @dataclass
 class ZotaLuxHassData:
@@ -44,12 +54,30 @@ class ZotaLuxHassData:
 
     client: ZotaClient
     coordinator: ZotaLuxCoordinator
+    regulator: RegulationManager
+    entry: ConfigEntry
+    hass: HomeAssistant
     unique_id: str
     device_info: DeviceInfo
 
     @property
     def state(self) -> ZotaState:
         return self.coordinator.data
+
+    def save_pid_options(self) -> None:
+        """Persist regulation/PID settings into the config entry options."""
+        p = self.regulator.pid.params
+        options = {
+            **self.entry.options,
+            OPT_REGULATION_MODE: self.regulator.mode.value,
+            OPT_PID_SENSOR: self.regulator.pid_sensor or "",
+            OPT_PID_SETPOINT: p.setpoint,
+            OPT_PID_KP: p.kp,
+            OPT_PID_KI: p.ki,
+            OPT_PID_KD: p.kd,
+            OPT_PID_MIN_HOLD: p.min_hold,
+        }
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -69,7 +97,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             f"Модуль {client.host}:{client.port} недоступен: {err}"
         ) from err
 
-    coordinator = ZotaLuxCoordinator(hass, entry, client)
+    # менеджер регулирования + PID
+    regulator = RegulationManager(client)
+    try:
+        regulator.mode = RegulationMode(
+            entry.options.get(OPT_REGULATION_MODE, RegulationMode.COOLANT)
+        )
+    except ValueError:
+        regulator.mode = RegulationMode.COOLANT
+    regulator.apply_pid_options(entry.options)
+
+    coordinator = ZotaLuxCoordinator(hass, entry, client, regulator)
     coordinator.async_set_updated_data(state)
 
     unique_id = entry.unique_id or entry.entry_id
@@ -88,17 +126,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = ZotaLuxHassData(
         client=client,
         coordinator=coordinator,
+        regulator=regulator,
+        entry=entry,
+        hass=hass,
         unique_id=unique_id,
         device_info=device_info,
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
-
-
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

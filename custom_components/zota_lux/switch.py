@@ -27,6 +27,7 @@ class ZotaSwitchEntityDescription(SwitchEntityDescription):
 
     is_on_fn: Callable[[ZotaState], bool]
     set_fn: Callable[[ZotaLuxHassData, bool], Awaitable[None]]
+    device_group: str | None = None
 
 
 def _misc_byte(state: ZotaState) -> int:
@@ -97,6 +98,7 @@ SWITCHES: tuple[ZotaSwitchEntityDescription, ...] = (
         translation_key="weather_enable",
         name="Погодозависимое регулирование",
         icon="mdi:weather-partly-cloudy",
+        device_group="weather",
         is_on_fn=lambda s: s.weather.enabled,
         set_fn=_set_weather,
     ),
@@ -185,7 +187,7 @@ class ZotaLuxSwitch(ZotaLuxEntity, SwitchEntity):
     def __init__(
         self, data: ZotaLuxHassData, description: ZotaSwitchEntityDescription
     ) -> None:
-        super().__init__(data)
+        super().__init__(data, description.device_group)
         self.entity_description = description
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 

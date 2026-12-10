@@ -17,5 +17,21 @@
       "protocol_error": "The module answered unexpectedly",
       "unknown": "Unexpected error"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PID regulator",
+        "description": "Configure the PID temperature regulator: sensor in Home Assistant and coefficients. Activated by selecting 'PID regulator' in the 'Temperature regulation source' entity.",
+        "data": {
+          "pid_sensor": "Temperature sensor (Home Assistant)",
+          "pid_setpoint": "Setpoint, °C",
+          "pid_kp": "Kp (proportional)",
+          "pid_ki": "Ki (integral)",
+          "pid_kd": "Kd (derivative)",
+          "pid_min_hold": "Minimum stage change interval, s"
+        }
+      }
+    }
   }
 }

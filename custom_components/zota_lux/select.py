@@ -17,6 +17,7 @@ from .api import ZotaProtocolError
 from .api.model import ZotaState
 from .const import DOMAIN
 from .entity import ZotaLuxEntity
+from .regulator import RegulationMode
 
 # Define$ThermostatMode
 THERMOSTAT_MODES = {
@@ -36,8 +37,10 @@ REGULATION_MODES = {"hard": 0, "soft": 1}
 class ZotaSelectEntityDescription(SelectEntityDescription):
     """Select bound to :class:`ZotaState` and a client setter."""
 
-    value_fn: Callable[[ZotaState], str | None]
+    value_fn: Callable[[ZotaState], str | None] | None = None
+    value_data_fn: Callable[[ZotaLuxHassData], str | None] | None = None
     set_fn: Callable[[ZotaLuxHassData, str], Awaitable[None]]
+    device_group: str | None = None
 
 
 async def _set_thermostat_mode(data: ZotaLuxHassData, option: str) -> None:
@@ -58,12 +61,35 @@ async def _set_regulation_mode(data: ZotaLuxHassData, option: str) -> None:
     await data.client.set_misc_cfg(value)
 
 
+async def _set_regulation_source(data: ZotaLuxHassData, option: str) -> None:
+    """Смена способа регулирования температуры."""
+    state = data.state
+    await data.regulator.set_mode(
+        RegulationMode(option),
+        weather_coeff=state.weather.coeff,
+        weather_air=state.weather.air_ust,
+        thermostat_mode=state.states.thermostat_mode,
+    )
+    data.save_pid_options()
+
+
 SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
+    ZotaSelectEntityDescription(
+        key="regulation_source",
+        translation_key="regulation_source",
+        name="Способ регулирования температуры",
+        icon="mdi:tune",
+        options=[m.value for m in RegulationMode],
+        value_fn=lambda s: None,
+        value_data_fn=lambda d: d.regulator.mode.value,
+        set_fn=_set_regulation_source,
+    ),
     ZotaSelectEntityDescription(
         key="thermostat_mode",
         translation_key="thermostat_mode",
         name="Режим термостата",
         icon="mdi:thermostat",
+        device_group="thermostat",
         options=list(THERMOSTAT_MODES),
         value_fn=lambda s: THERMOSTAT_MODE_NAMES.get(s.states.thermostat_mode),
         set_fn=_set_thermostat_mode,
@@ -99,12 +125,14 @@ class ZotaLuxSelect(ZotaLuxEntity, SelectEntity):
     def __init__(
         self, data: ZotaLuxHassData, description: ZotaSelectEntityDescription
     ) -> None:
-        super().__init__(data)
+        super().__init__(data, description.device_group)
         self.entity_description = description
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
     def current_option(self) -> str | None:
+        if self.entity_description.value_data_fn:
+            return self.entity_description.value_data_fn(self.data)
         return self.entity_description.value_fn(self.data.state)
 
     async def async_select_option(self, option: str) -> None:

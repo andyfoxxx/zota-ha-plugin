@@ -29,7 +29,9 @@ THERMOSTAT_MODES = {0: "nu", 1: "workday", 2: "holiday", 3: "week", 4: "total"}
 class ZotaSensorEntityDescription(SensorEntityDescription):
     """Sensor description bound to a :class:`ZotaState` field."""
 
-    value_fn: Callable[[ZotaState], StateType]
+    value_fn: Callable[[ZotaState], StateType] | None = None
+    value_data_fn: Callable[[ZotaLuxHassData], StateType] | None = None
+    device_group: str | None = None
 
 
 SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
@@ -124,6 +126,18 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
             else None
         ),
     ),
+    ZotaSensorEntityDescription(
+        key="pid_output",
+        translation_key="pid_output",
+        name="ПИД: требуемая мощность",
+        icon="mdi:sine-wave",
+        device_group="pid",
+        native_unit_of_measurement="kW",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_data_fn=lambda d: round(
+            d.regulator.pid.state.output * (d.state.info.power_kw or 9.0) / 3, 2
+        ),
+    ),
 )
 
 
@@ -145,10 +159,12 @@ class ZotaLuxSensor(ZotaLuxEntity, SensorEntity):
     def __init__(
         self, data: ZotaLuxHassData, description: ZotaSensorEntityDescription
     ) -> None:
-        super().__init__(data)
+        super().__init__(data, description.device_group)
         self.entity_description = description
         self._attr_unique_id = f"{data.unique_id}_{description.key}"
 
     @property
     def native_value(self) -> StateType:
+        if self.entity_description.value_data_fn:
+            return self.entity_description.value_data_fn(self.data)
         return self.entity_description.value_fn(self.data.state)
