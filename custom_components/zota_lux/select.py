@@ -129,6 +129,7 @@ class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
     _attr_translation_key = "pid_sensor"
     _attr_icon = "mdi:thermometer"
     _attr_device_group = "pid"
+    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, data: ZotaLuxHassData) -> None:
         super().__init__(data, "pid")
