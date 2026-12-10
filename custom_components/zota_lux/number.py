@@ -120,6 +120,19 @@ async def _set_pid_setpoint(data: ZotaLuxHassData, value: float) -> None:
     data.save_pid_options()
 
 
+def _pid_param_setter(attr: str, cast=float):  # noqa: ANN001
+    async def _set(data: ZotaLuxHassData, value: float) -> None:
+        setattr(data.regulator.pid.params, attr, cast(value))
+        data.regulator.pid.reset()
+        data.save_pid_options()
+
+    return _set
+
+
+def _pid_param_value(attr: str) -> Callable[[ZotaLuxHassData], float | None]:
+    return lambda d: getattr(d.regulator.pid.params, attr)
+
+
 NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
     ZotaNumberEntityDescription(
         key="coolant_setpoint",
@@ -387,6 +400,63 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
         value_fn=lambda s: None,
         value_data_fn=lambda d: d.regulator.pid.params.setpoint,
         set_fn=_set_pid_setpoint,
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_kp",
+        translation_key="pid_kp",
+        name="ПИД: Kp (пропорциональная)",
+        icon="mdi:chart-line",
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=10,
+        native_step=0.1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("kp"),
+        set_fn=_pid_param_setter("kp"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_ki",
+        translation_key="pid_ki",
+        name="ПИД: Ki (интегральная)",
+        icon="mdi:chart-areaspline",
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=1,
+        native_step=0.0001,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("ki"),
+        set_fn=_pid_param_setter("ki"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_kd",
+        translation_key="pid_kd",
+        name="ПИД: Kd (производная)",
+        icon="mdi:chart-bell-curve",
+        device_group="pid",
+        native_min_value=0,
+        native_max_value=300,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("kd"),
+        set_fn=_pid_param_setter("kd"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_min_hold",
+        translation_key="pid_min_hold",
+        name="ПИД: интервал смены ступени",
+        icon="mdi:timer-outline",
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        native_min_value=0,
+        native_max_value=3600,
+        native_step=10,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_pid_param_value("min_hold"),
+        set_fn=_pid_param_setter("min_hold", int),
     ),
 )
 

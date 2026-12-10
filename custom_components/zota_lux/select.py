@@ -114,7 +114,45 @@ async def async_setup_entry(
 ) -> None:
     """Set up ZOTA Lux select entities."""
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(ZotaLuxSelect(data, d) for d in SELECTS)
+    async_add_entities(
+        [ZotaLuxSelect(data, d) for d in SELECTS] + [ZotaPidSensorSelect(data)]
+    )
+
+
+class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
+    """Выбор датчика температуры для ПИД прямо из устройства котла.
+
+    В списке — все температурные датчики Home Assistant.
+    """
+
+    _attr_name = "ПИД: датчик температуры"
+    _attr_translation_key = "pid_sensor"
+    _attr_icon = "mdi:thermometer"
+    _attr_device_group = "pid"
+
+    def __init__(self, data: ZotaLuxHassData) -> None:
+        super().__init__(data, "pid")
+        self._attr_unique_id = f"{data.unique_id}_pid_sensor"
+
+    @property
+    def options(self) -> list[str]:
+        """Все датчики температуры, доступные в HA."""
+        out: list[str] = []
+        for ent_id in self.hass.states.async_entity_ids("sensor"):
+            state = self.hass.states.get(ent_id)
+            if state is not None and state.attributes.get("device_class") == "temperature":
+                out.append(ent_id)
+        return sorted(out)
+
+    @property
+    def current_option(self) -> str | None:
+        return self.data.regulator.pid_sensor
+
+    async def async_select_option(self, option: str) -> None:
+        self.data.regulator.pid_sensor = option
+        self.data.regulator.pid.reset()
+        self.data.save_pid_options()
+        self.async_write_ha_state()
 
 
 class ZotaLuxSelect(ZotaLuxEntity, SelectEntity):
