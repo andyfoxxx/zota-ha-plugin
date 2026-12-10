@@ -3,10 +3,10 @@
   "name": "ZOTA Lux (ZOTA LAN)",
   "codeowners": [],
   "config_flow": true,
-  "documentation": "https://github.com/rovil/zota-lux-ha",
+  "documentation": "https://gitverse.ru/and_y/zota-ha-plugin",
   "integration_type": "hub",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/rovil/zota-lux-ha/issues",
+  "issue_tracker": "https://gitverse.ru/and_y/zota-ha-plugin/issues",
   "requirements": [],
   "version": "0.1.0"
 }
