@@ -149,6 +149,7 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
         value_data_fn=lambda d: _read_sensor_temp(d, d.regulator.pid_sensor),
     ),
     ZotaSensorEntityDescription(

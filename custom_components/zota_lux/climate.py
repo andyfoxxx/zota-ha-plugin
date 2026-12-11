@@ -59,7 +59,6 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
     _attr_name = "Отопление"
     _attr_translation_key = "heating"
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_target_temperature_step = 1.0
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
 
@@ -67,6 +66,11 @@ class ZotaLuxClimate(ZotaLuxEntity, ClimateEntity):
         super().__init__(data)
         self._attr_unique_id = f"{data.unique_id}_climate"
         self._restore_power = 3
+
+    @property
+    def target_temperature_step(self) -> float:
+        """В режиме ПИД цель задаётся с точностью 0.1 °C."""
+        return 0.1 if self._mode == "pid" else 1.0
 
     @property
     def _mode(self) -> str:
