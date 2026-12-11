@@ -1,4 +1,143 @@
+# ZOTA Lux (ZOTA LAN) for Home Assistant
+
+**English** | [Русский](#zota-lux-zota-lan-для-home-assistant)
+
+Local integration for **ZOTA Lux** electric boilers (and everything compatible with the
+**ZOTA LAN** module) with full control and monitoring from Home Assistant.
+
+- **Works directly over the local network** with the ZOTA LAN module (TCP 1977), no cloud.
+- No authentication required (boiler ID + network password are supported if needed).
+- The protocol was reverse-engineered from the official ZOTA Net app and verified on a real
+  boiler — see [docs/PROTOCOL.md](docs/PROTOCOL.md) (in Russian).
+
+## Features
+
+| Platform | Entities |
+|---|---|
+| `climate` | Heating circuit: target/current coolant temperature, on/off |
+| `number` | Power (kW, step = rated power/3), target coolant (30–90 °C) and room (5–35 °C) temperatures, weather-compensated control (coefficient, room temperature), air/outdoor sensor corrections, pump timeout, low-temperature threshold, thermostat schedules (temperature and weekday/weekend intervals) |
+| `select` | Thermostat mode (off / working day / weekend / week / general), control mode (hard/soft) |
+| `switch` | Boiler, weather-compensated control, low-temperature warning, permanent pump run, relay switch-on delay, water level sensor, operation below 0 °C, relay overheat control, GSM number registration |
+| `button` | Sync the boiler clock with Home Assistant |
+| `sensor` | Coolant temperature, room temperature, outdoor temperature, weather-compensated setpoint, current power (kW), firmware, rated power, boiler clock |
+| `binary_sensor` | Fault, heating, pump, overheat, fuse break, sensors, weather-compensated control, external shutdown, fault relay |
+| `event` | Fault and warning events (for automations/notifications) |
+
+## Installation
+
+### Marketplace (recommended)
+1. *Settings → Marketplace* → **Add from link** in the top right corner.
+2. Enter `andyfoxxx/zota-ha-plugin` (or the full URL `https://github.com/andyfoxxx/zota-ha-plugin`) → **Add**.
+3. Open the added repository → **Install** and restart Home Assistant.
+
+Integration updates arrive automatically through the Marketplace.
+
+### Manual
+Copy `custom_components/zota_lux` into `config/custom_components/` of your Home Assistant
+and restart it.
+
+### Two repositories
+- **GitHub** (`andyfoxxx/zota-ha-plugin`) — public mirror for the Marketplace.
+- **GitVerse** (`and_y/zota-ha-plugin`) — the main working repository.
+
+## Configuration
+
+1. *Settings → Devices & services → Add integration → ZOTA Lux (ZOTA LAN)*.
+2. **The boiler is found automatically** — discovery scans the network for port 1977 and
+   checks the module with the protocol (model/power). Pick it from the list.
+3. If discovery finds nothing — enter the IP address manually (see the boiler menu
+   "Network connection → Status"). The default port is `1977`.
+4. Boiler ID and network password are **optional**: local reading and control work
+   without them.
+
+## PID controller step by step
+
+The PID controller holds the temperature **with any Home Assistant sensor** (for example a
+wireless room sensor) by controlling the boiler power. **All settings live on the boiler
+device itself**, there are no separate menus:
+
+1. On the "ZOTA Lux" device find the "PID: …" entities:
+   - **"PID: temperature sensor"** — a dropdown with all HA temperature sensors, pick one;
+   - **"PID: Kp / Ki / Kd"** and **"PID: on/off interval"** — can be left at their defaults
+     (verified by simulation);
+2. In the **"Temperature control mode"** entity select **"PID controller (HA sensor)"** —
+   power control switches to the PID.
+3. Set the target in **"Target temperature (PID)"**.
+
+Every 30 seconds the PID recalculates the demand and drives the boiler with the **coolant
+setpoint** (30–75 °C, proportional to the demand): ZOTA Lux boilers have no forced-heating
+command, but they hold the water setpoint themselves by engaging the needed steps. With no
+demand the boiler turns off, when demand appears — it turns on (on/off switching is limited
+by the "PID: on/off interval").
+
+The **"PID: required power"** sensor shows the controller demand and **"Current power"**
+shows what is actually switched on.
+
+To hand control back to the boiler — select "By coolant" (or another mode) in the same
+"Temperature control mode" entity.
+
+### Auto-tuning (self-learning)
+
+The **"PID: auto-tune"** button starts a relay method (Åström–Hägglund / Ziegler–Nichols):
+for 2–6 hours the controller gently oscillates the temperature around the target (±0.4 °C),
+measures the period and amplitude of the oscillations and computes Kp/Ki/Kd for the heat
+loss and thermal inertia of your house.
+
+- **Start/cancel** — the same button (pressing it again cancels);
+- **Status** — the "PID: auto-tune" sensor: `running` / `done` / `failed`;
+- **Safety**: tuning stops when the temperature drifts more than 2 °C from the target or on
+  timeout (6 h) — the parameters are not changed in that case;
+- new Kp/Ki/Kd are applied and saved automatically (visible in the entities).
+
+It is recommended to run tuning in stable weather and not to touch the settings while it is
+oscillating.
+
+> The integration setup wizard (⋮ → Configure) is kept as an alternative way to configure
+> the PID — but all the same parameters are available as entities.
+
+## Dashboard panel
+
+A ready dashboard with "Control / Weather-compensated / Thermostat / PID" sections —
+in [docs/dashboard_zota.md](docs/dashboard_zota.md) (YAML is pasted into a manually
+editable dashboard).
+
+## Developer tools
+
+- `tools/zota_probe.py` — CLI for live polling of the boiler:
+
+  ```bash
+  python tools/zota_probe.py --host 192.168.88.28 --cmd all       # info + data
+  python tools/zota_probe.py --host 192.168.88.28 --cmd tmstat    # schedules
+  python tools/zota_probe.py --host 192.168.88.28 --cmd watch --watch 10
+  python tools/zota_probe.py --host 192.168.88.28 --cmd set-water --value 60
+  ```
+
+- `tools/pcap_extract.py` — parses pcap captures from MikroTik/Wireshark (TCP segment
+  payloads to the module).
+- `tests/test_protocol.py` — codec tests on real frames from the boiler.
+
+## How it was made
+
+The ZOTA LAN module protocol is undocumented. It was reverse-engineered from the ZOTA Net
+app (`ru.vashkpi.zota` v2.11.4) and confirmed by live exchanges with a boiler (ZOTA Lux
+9 kW). The full frame specification, bit masks and control limits — in
+[docs/PROTOCOL.md](docs/PROTOCOL.md) (in Russian).
+
+## Compatibility
+
+- **ZOTA Lux** boiler family (firmware v5.4+) and **MK** with the **ZOTA LAN** module.
+- GSM/Wi-Fi modules speak the same protocol, but the transport in the integration is built
+  for the LAN module.
+
+## License
+
+MIT
+
+---
+
 # ZOTA Lux (ZOTA LAN) для Home Assistant
+
+**[English](#zota-lux-zota-lan-for-home-assistant)** | Русский
 
 Локальная интеграция для электрокотлов **ZOTA Lux** (и совместимых с модулем
 **ZOTA LAN**) с полным управлением и мониторингом через Home Assistant.
