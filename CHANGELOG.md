@@ -8,6 +8,24 @@
 
 ---
 
+## [0.6.4] — 2026-12-11
+
+### Добавлено
+- **GitHub Actions**: hassfest, HACS validation и тесты — обязательные проверки
+  для публикации в каталоге Marketplace Home Assistant.
+- **Английская секция в README** с переключателем языка — полный перевод
+  документации для ревью каталога и англоязычных пользователей.
+
+### Изменено
+- `manifest.json`: добавлены `codeowners` (`@andyfoxxx`) и категория
+  `climate.thermostats_heating`; ссылка `documentation` ведёт на GitHub-README.
+- `strings.json` теперь содержит английский источник строк (как требует Home
+  Assistant), русский текст — в `translations/ru.json`.
+- `hacs.json`: удалён неподдерживаемый ключ `iot_class` (значение остаётся
+  в `manifest.json`).
+
+---
+
 ## [0.6.3] — 2026-12-11
 
 ### Изменено
