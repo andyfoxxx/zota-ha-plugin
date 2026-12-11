@@ -1,9 +1,9 @@
 {
   "domain": "zota_lux",
   "name": "ZOTA Lux (ZOTA LAN)",
-  "codeowners": [],
+  "codeowners": ["@andyfoxxx"],
   "config_flow": true,
-  "documentation": "https://gitverse.ru/and_y/zota-ha-plugin",
+  "documentation": "https://github.com/andyfoxxx/zota-ha-plugin#readme",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/andyfoxxx/zota-ha-plugin/issues",
