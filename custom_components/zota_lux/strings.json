@@ -2,51 +2,51 @@
   "config": {
     "step": {
       "user": {
-        "title": "Найдём ваш котёл",
-        "description": "Идёт автопоиск модуля ZOTA LAN в сети…",
+        "title": "Finding your boiler",
+        "description": "Searching for a ZOTA LAN module on the network…",
         "data": {
-          "host": "IP-адрес модуля",
-          "port": "TCP-порт",
-          "boiler_id": "ID котла (необязательно)",
-          "password": "Сетевой пароль (необязательно)"
+          "host": "Module IP address",
+          "port": "TCP port",
+          "boiler_id": "Boiler ID (optional)",
+          "password": "Network password (optional)"
         }
       },
       "pick": {
-        "title": "Выберите котёл",
-        "description": "Найдены модули ZOTA LAN в вашей сети.",
+        "title": "Pick your boiler",
+        "description": "ZOTA LAN modules found on your network.",
         "data": {
-          "choice": "Котёл"
+          "choice": "Boiler"
         }
       },
       "manual": {
-        "title": "Подключение к модулю ZOTA LAN",
-        "description": "Если автопоиск не нашёл котёл — укажите адрес вручную. ID и пароль необязательны.",
+        "title": "Connect to the ZOTA LAN module",
+        "description": "If discovery found nothing — enter the address manually. ID and password are optional.",
         "data": {
-          "host": "IP-адрес модуля",
-          "port": "TCP-порт",
-          "boiler_id": "ID котла (необязательно)",
-          "password": "Сетевой пароль (необязательно)"
+          "host": "Module IP address",
+          "port": "TCP port",
+          "boiler_id": "Boiler ID (optional)",
+          "password": "Network password (optional)"
         }
       }
     },
     "error": {
-      "cannot_connect": "Не удалось подключиться к модулю",
-      "protocol_error": "Модуль ответил некорректно",
-      "unknown": "Непредвиденная ошибка"
+      "cannot_connect": "Failed to connect to the module",
+      "protocol_error": "The module answered unexpectedly",
+      "unknown": "Unexpected error"
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "PID-регулятор",
-        "description": "Настройка ПИД-регулятора температуры: датчик в Home Assistant и коэффициенты. Активируется выбором «PID-регулятор» в сущности «Способ регулирования температуры».",
+        "title": "PID regulator",
+        "description": "Configure the PID temperature regulator: sensor in Home Assistant and coefficients. Activated by selecting 'PID regulator' in the 'Temperature regulation source' entity.",
         "data": {
-          "pid_sensor": "Датчик температуры (Home Assistant)",
-          "pid_setpoint": "Заданная температура, °C",
-          "pid_kp": "Kp (пропорциональная)",
-          "pid_ki": "Ki (интегральная)",
-          "pid_kd": "Kd (производная)",
-          "pid_min_hold": "Минимальный интервал вкл/выкл котла, сек"
+          "pid_sensor": "Temperature sensor (Home Assistant)",
+          "pid_setpoint": "Setpoint, °C",
+          "pid_kp": "Kp (proportional)",
+          "pid_ki": "Ki (integral)",
+          "pid_kd": "Kd (derivative)",
+          "pid_min_hold": "Minimum boiler on/off interval, s"
         }
       }
     }
@@ -54,28 +54,28 @@
   "entity": {
     "select": {
       "regulation_source": {
-        "name": "Способ регулирования температуры",
+        "name": "Temperature regulation source",
         "state": {
-          "coolant": "По теплоносителю",
-          "room": "По датчику помещения (котёл)",
-          "weather": "Погодозависимое",
-          "thermostat": "По термостату",
-          "pid": "PID-регулятор (датчик HA)"
+          "coolant": "Coolant temperature",
+          "room": "Room sensor (boiler)",
+          "weather": "Weather dependent",
+          "thermostat": "Thermostat schedule",
+          "pid": "PID regulator (HA sensor)"
         }
       },
       "thermostat_mode": {
         "state": {
-          "nu": "Выключен",
-          "workday": "Рабочий день",
-          "holiday": "Выходной",
-          "week": "Неделя",
-          "total": "Общий"
+          "nu": "Off",
+          "workday": "Workday",
+          "holiday": "Holiday",
+          "week": "Week",
+          "total": "Total"
         }
       },
       "regulation_mode": {
         "state": {
-          "hard": "Жёсткий",
-          "soft": "Мягкий"
+          "hard": "Hard",
+          "soft": "Soft"
         }
       }
     }
