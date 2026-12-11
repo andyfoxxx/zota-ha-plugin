@@ -1,6 +1,7 @@
 {
   "domain": "zota_lux",
   "name": "ZOTA Lux (ZOTA LAN)",
+  "categories": ["climate.thermostats_heating"],
   "codeowners": ["@andyfoxxx"],
   "config_flow": true,
   "documentation": "https://github.com/andyfoxxx/zota-ha-plugin#readme",
