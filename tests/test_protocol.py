@@ -162,3 +162,19 @@ def test_auth_request_layout() -> None:
     assert dev_type == proto.ClientApp.DESKTOP
     assert serial == 123456
     assert password == 654321
+
+
+def test_power_scaling_for_different_boilers() -> None:
+    """Номинал приходит в единицах 0.5 кВт и пересчитывается верно:
+    9 кВт (raw 18) -> ступень 3 кВт; 12 кВт (raw 24) -> ступень 4 кВт."""
+    info9 = proto.BoilerInfo.parse(bytes.fromhex("0012006005"))
+    assert info9.power_kw == 9.0
+    assert round(info9.power_kw / 3, 1) == 3.0
+
+    info12 = proto.BoilerInfo.parse(bytes.fromhex("0018006005"))
+    assert info12.power_kw == 12.0
+    assert round(info12.power_kw / 3, 1) == 4.0
+
+    # мощность в кВт для заданных ступеней
+    step = round(info12.power_kw / 3, 1)
+    assert [round(s * step, 1) for s in range(4)] == [0.0, 4.0, 8.0, 12.0]
