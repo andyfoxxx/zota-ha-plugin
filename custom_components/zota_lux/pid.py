@@ -151,11 +151,12 @@ class RelayConfig:
     hysteresis: float = 0.4  # полуколебание вокруг цели, °C
     relay_high: float = 2.4  # спрос в верхней фазе (условные ступени)
     relay_low: float = 0.4  # спрос в нижней фазе
-    min_duration: float = 2 * 3600  # минимум данных для расчёта, с
-    max_duration: float = 6 * 3600  # предел времени раскачки, с
-    abort_delta: float = 2.0  # отклонение от цели -> аварийный стоп, °C
-    min_amplitude: float = 0.05  # ниже — колебания не измерить, °C
-    max_amplitude: float = 1.5  # выше — небезопасно, °C
+    warmup_timeout: float = 2 * 3600  # лимит этапа доводки к цели, с
+    min_duration: float = 1.5 * 3600  # минимум данных раскачки для расчёта, с
+    max_duration: float = 12 * 3600  # предел времени раскачки, с
+    abort_delta: float = 2.5  # отклонение от цели -> аварийный стоп, °C
+    min_amplitude: float = 0.02  # ниже — колебания не измерить, °C
+    max_amplitude: float = 2.5  # выше — небезопасно, °C
 
 
 @dataclass(slots=True)
@@ -193,7 +194,9 @@ class RelayAutoTuner:
         self.status = "running"
         self.phase = PHASE_WARMUP
         self.fail_reason: str | None = None
+        self.analyze_note: str = ""  # диагностика прогресса
         self.started: float | None = None
+        self.osc_started: float | None = None  # начало этапа раскачки
         self._high_phase = False
         self.samples: list[tuple[float, float]] = []  # (time, temp)
 
@@ -210,19 +213,24 @@ class RelayAutoTuner:
         dev = temp - self.target
 
         if self.phase == PHASE_WARMUP:
-            # страховка: совсем улетели от цели — стоп
             if abs(dev) > cfg.abort_delta * 2:
                 self._fail(f"температура слишком далеко от цели ({temp:.1f} °C)")
                 return cfg.relay_low
-            # цель достигнута — начинаем раскачку
+            if now - self.started > cfg.warmup_timeout:
+                self._fail(
+                    f"за {cfg.warmup_timeout / 3600:.0f} ч температура не "
+                    f"приблизилась к цели (сейчас {temp:.1f} °C)"
+                )
+                return cfg.relay_low
             if abs(dev) <= cfg.hysteresis:
                 self.phase = PHASE_OSCILLATING
+                self.osc_started = now
             else:
                 return cfg.relay_high if dev < 0 else cfg.relay_low
 
         # этап раскачки
         if abs(dev) > cfg.abort_delta:
-            self._fail(f"уход от цели более {cfg.abort_delta} °C")
+            self._fail(f"уход от цели более {cfg.abort_delta} °C ({temp:.1f} °C)")
             return cfg.relay_low
 
         if temp < self.target - cfg.hysteresis:
@@ -230,8 +238,13 @@ class RelayAutoTuner:
         elif temp > self.target + cfg.hysteresis:
             self._high_phase = False
 
-        if self.started is not None and now - self.started > cfg.max_duration:
-            self._fail(f"таймаут {cfg.max_duration / 3600:.0f} ч без измеримого колебания")
+        osc_started = self.osc_started
+        osc_now = (now - osc_started) if osc_started is not None else 0.0
+        if osc_now > cfg.max_duration:
+            self._fail(
+                f"за {cfg.max_duration / 3600:.0f} ч раскачки колебание не "
+                f"измерено: {self.analyze_note or 'нет данных'}"
+            )
         return cfg.relay_high if self._high_phase else cfg.relay_low
 
     def _fail(self, reason: str) -> None:
@@ -240,11 +253,9 @@ class RelayAutoTuner:
 
     def try_finish(self, now: float) -> TuningResult | None:
         """Попытка рассчитать параметры; None — данных ещё мало."""
-        if self.status != "running" or self.started is None:
+        if self.status != "running" or self.osc_started is None:
             return None
-        if now - self.started < self.config.min_duration:
-            return None
-        if self.phase != PHASE_OSCILLATING:
+        if now - self.osc_started < self.config.min_duration:
             return None
         result = self._analyze()
         if result is not None:
@@ -252,36 +263,58 @@ class RelayAutoTuner:
         return result
 
     def _analyze(self) -> TuningResult | None:
-        """Период и амплитуда по вершинам колебаний (последние 2+ цикла)."""
+        """Период и амплитуда по пересечениям цели — устойчиво к «плоским»
+        участкам кривой (датчик с разрешением 0.1 °C).
+
+        Достаточно 1.5 периода колебания: пересечения цели делят его на
+        полупериоды, амплитуда берётся по размаху за последние полтора
+        периода.
+        """
         cfg = self.config
-        temps = [t for _, t in self.samples]
-        if len(temps) < 40:
+        osc_start = self.osc_started
+        osc = (
+            [(t, v) for t, v in self.samples if osc_start is not None and t >= osc_start]
+            if osc_start is not None
+            else []
+        )
+        if len(osc) < 20:
+            self.analyze_note = f"точек раскачки: {len(osc)}"
             return None
 
-        # вершины: локальные максимумы/минимумы
-        peaks_hi: list[tuple[float, float]] = []
-        peaks_lo: list[tuple[float, float]] = []
-        for i in range(2, len(temps) - 2):
-            t, v = self.samples[i]
-            if temps[i - 2] < temps[i - 1] <= v > temps[i + 1] >= temps[i + 2]:
-                peaks_hi.append((t, v))
-            if temps[i - 2] > temps[i - 1] >= v < temps[i + 1] <= temps[i + 2]:
-                peaks_lo.append((t, v))
-        if len(peaks_hi) < 2 or len(peaks_lo) < 2:
+        # моменты пересечения цели (знак отклонения меняется; нули
+        # не рвут последовательность — устойчиво к плато)
+        crossings: list[float] = []
+        prev_sign = 0
+        for t, v in osc:
+            dev = v - self.target
+            sign = 1 if dev > 0 else (-1 if dev < 0 else 0)
+            if sign != 0:
+                if prev_sign != 0 and sign != prev_sign:
+                    crossings.append(t)
+                prev_sign = sign
+
+        if len(crossings) < 3:
+            self.analyze_note = f"пересечений цели: {len(crossings)} из 3"
             return None
 
-        hi = peaks_hi[-2:]
-        lo = peaks_lo[-2:]
-        amplitude = (sum(v for _, v in hi) / len(hi) - sum(v for _, v in lo) / len(lo)) / 2
+        half_periods = [b - a for a, b in zip(crossings, crossings[1:])]
+        used = half_periods[-4:]
+        half = sum(used) / len(used)
+        period = 2 * half
+
+        window = [v for t, v in osc if t >= crossings[-1] - 1.5 * period]
+        if len(window) < 10:
+            window = [v for _, v in osc]
+        amplitude = (max(window) - min(window)) / 2
+
         if not (cfg.min_amplitude <= amplitude <= cfg.max_amplitude):
+            self.analyze_note = f"амплитуда {amplitude:.2f} °C вне допустимых {cfg.min_amplitude}..{cfg.max_amplitude}"
+            return None
+        if period < 300:
+            self.analyze_note = f"период {period:.0f} с подозрительно короткий"
             return None
 
-        # период — по интервалам между однотипными вершинами
-        periods = [hi[1][0] - hi[0][0], lo[1][0] - lo[0][0]]
-        period = sum(periods) / len(periods)
-        if period < 300:  # подозрительно быстро — шум, не колебание
-            return None
-
+        self.analyze_note = f"пересечений {len(crossings)}, период {period / 60:.0f} мин, амплитуда {amplitude:.2f} °C"
         d = (cfg.relay_high - cfg.relay_low) / 2
         ku = 4 * d / (3.14159265 * amplitude)
         kp = 0.6 * ku

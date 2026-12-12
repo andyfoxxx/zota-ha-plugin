@@ -54,9 +54,12 @@ def test_autotuner_aborts_on_big_deviation() -> None:
 
 def test_autotuner_times_out() -> None:
     tuner = RelayAutoTuner(22.0, RelayConfig(min_duration=3600, max_duration=7200))
-    tuner.relay_output(22.0, 0.0)
-    tuner.relay_output(22.0, 8000.0)  # за пределом max_duration
+    tuner.relay_output(22.0, 0.0)      # цель достигнута -> раскачка
+    tuner.relay_output(22.0, 5000.0)   # ещё в пределах лимита
+    assert tuner.status == "running"
+    tuner.relay_output(22.0, 9000.0)   # за пределом max_duration
     assert tuner.status == "failed"
+    assert tuner.fail_reason is not None
 
 
 def test_autotuner_tunes_and_pid_converges() -> None:
@@ -133,3 +136,25 @@ def test_autotune_abort_reason_is_reported() -> None:
     tuner.relay_output(30.0, 0.0)  # улетели > 4 °C — страховка
     assert tuner.status == "failed"
     assert tuner.fail_reason is not None
+
+
+def test_autotuner_measures_plateau_signal() -> None:
+    """Медленный дом + датчик с шагом 0.1 °C: кривая с «плоскими» вершинами.
+    Анализ по пересечениям цели должен справиться за 1.5 периода."""
+    tuner = RelayAutoTuner(22.0, RelayConfig(min_duration=1800, max_duration=43200))
+    now = 0.0
+    result = None
+    period = 3600.0  # час на полный цикл
+    for i in range(400):
+        now += 30.0
+        # колебание 22 ± 0.5 °C, квантованное до 0.1 (плато по 3-5 точек)
+        import math
+        raw = 22.0 + 0.5 * math.sin(2 * math.pi * now / period)
+        temp = round(raw * 10) / 10
+        tuner.relay_output(temp, now)
+        result = tuner.try_finish(now)
+        if result is not None:
+            break
+    assert result is not None, tuner.analyze_note
+    assert result.period_s > 500
+    assert 0.1 <= result.kp <= 20

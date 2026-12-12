@@ -89,7 +89,7 @@ class RegulationManager:
                 info["амплитуда_°C"] = self.last_tuning.amplitude
             return info
         started = tuner.started or 0.0
-        return {
+        info = {
             "статус": "running",
             "этап": tuner.phase,
             "фаза": "нагрев" if tuner._high_phase else "пауза",
@@ -97,6 +97,9 @@ class RegulationManager:
             "прошло_минут": round((time.monotonic() - started) / 60),
             "точек_замера": len(tuner.samples),
         }
+        if tuner.analyze_note:
+            info["прогресс"] = tuner.analyze_note
+        return info
 
     def start_autotune(self, target: float | None = None) -> None:
         """Запуск реле-автоподбора (раскачка 2-6 часов, затем новые Kp/Ki/Kd)."""
