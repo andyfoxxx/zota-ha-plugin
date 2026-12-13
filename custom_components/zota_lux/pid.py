@@ -146,13 +146,17 @@ def demand_to_water_sp(demand: float, output_max: float = 3.0) -> int:
 
 @dataclass(slots=True)
 class RelayConfig:
-    """Параметры автоподбора."""
+    """Параметры автоподбора.
+
+    Нижняя фаза — котёл ВЫКЛЮЧЕН (спрос 0): в утеплённом доме «минимальное
+    тепло» (уставка воды ~36 °C) не даёт остывания, и колебание не возникает.
+    """
 
     hysteresis: float = 0.4  # полуколебание вокруг цели, °C
     relay_high: float = 2.4  # спрос в верхней фазе (условные ступени)
-    relay_low: float = 0.4  # спрос в нижней фазе
-    warmup_timeout: float = 2 * 3600  # лимит этапа доводки к цели, с
-    min_duration: float = 1.5 * 3600  # минимум данных раскачки для расчёта, с
+    relay_low: float = 0.0  # нижняя фаза: котёл выключен
+    warmup_timeout: float = 3 * 3600  # лимит этапа доводки к цели, с
+    min_duration: float = 1.0 * 3600  # минимум данных раскачки для расчёта, с
     max_duration: float = 12 * 3600  # предел времени раскачки, с
     abort_delta: float = 2.5  # отклонение от цели -> аварийный стоп, °C
     min_amplitude: float = 0.02  # ниже — колебания не измерить, °C
@@ -226,7 +230,8 @@ class RelayAutoTuner:
                 self.phase = PHASE_OSCILLATING
                 self.osc_started = now
             else:
-                return cfg.relay_high if dev < 0 else cfg.relay_low
+                # жарче цели -> котёл ВЫКЛ (иначе утеплённый дом не остывает)
+                return cfg.relay_low if dev > 0 else cfg.relay_high
 
         # этап раскачки
         if abs(dev) > cfg.abort_delta:
@@ -293,8 +298,8 @@ class RelayAutoTuner:
                     crossings.append(t)
                 prev_sign = sign
 
-        if len(crossings) < 3:
-            self.analyze_note = f"пересечений цели: {len(crossings)} из 3"
+        if len(crossings) < 2:
+            self.analyze_note = f"пересечений цели: {len(crossings)} из 2"
             return None
 
         half_periods = [b - a for a, b in zip(crossings, crossings[1:])]
@@ -314,7 +319,8 @@ class RelayAutoTuner:
             self.analyze_note = f"период {period:.0f} с подозрительно короткий"
             return None
 
-        self.analyze_note = f"пересечений {len(crossings)}, период {period / 60:.0f} мин, амплитуда {amplitude:.2f} °C"
+        basis = "по полупериоду" if len(crossings) == 2 else f"пересечений {len(crossings)}"
+        self.analyze_note = f"{basis}, период {period / 60:.0f} мин, амплитуда {amplitude:.2f} °C"
         d = (cfg.relay_high - cfg.relay_low) / 2
         ku = 4 * d / (3.14159265 * amplitude)
         kp = 0.6 * ku

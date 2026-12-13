@@ -75,7 +75,7 @@ def test_autotuner_tunes_and_pid_converges() -> None:
     for _ in range(int(8 * 3600 / dt)):  # до 8 часов раскачки
         now += dt
         demand = tuner.relay_output(house.t, now)
-        house.step(True, demand_to_water_sp(demand), dt)
+        house.step(demand > 0.05, demand_to_water_sp(demand), dt)
         result = tuner.try_finish(now)
         if result is not None:
             break
@@ -158,3 +158,29 @@ def test_autotuner_measures_plateau_signal() -> None:
     assert result is not None, tuner.analyze_note
     assert result.period_s > 500
     assert 0.1 <= result.kp <= 20
+
+
+def test_warmup_cools_with_boiler_off() -> None:
+    """Если жарче цели — котёл должен выключаться, а не греть на минимуме."""
+    tuner = RelayAutoTuner(22.0, RelayConfig(hysteresis=0.4))
+    out = tuner.relay_output(24.5, 0.0)
+    assert out == 0.0  # котёл ВЫКЛ
+    out = tuner.relay_output(20.0, 30.0)
+    assert out == tuner.config.relay_high  # холодно — греем
+
+
+def test_analysis_by_half_period() -> None:
+    """Медленный дом: достаточно одного полупериода (2 пересечения цели)."""
+    tuner = RelayAutoTuner(22.0, RelayConfig(min_duration=1800, max_duration=43200))
+    now = 0.0
+    # простое треугольное колебание: 2 пересечения = полупериод 2 ч
+    seq = [21.5 + i * 0.05 for i in range(25)] + [22.5 - i * 0.05 for i in range(25)]
+    result = None
+    for i in range(48):
+        now += 300.0
+        tuner.relay_output(seq[min(i, len(seq) - 1)], now)
+        result = tuner.try_finish(now)
+        if result is not None:
+            break
+    assert result is not None, tuner.analyze_note
+    assert result.period_s > 300
