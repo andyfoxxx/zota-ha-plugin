@@ -28,6 +28,8 @@ class PidParams:
     setpoint: float = 22.0  # заданная температура, °C
     output_min: float = 0.0  # минимум выхода (ступени)
     output_max: float = 3.0  # максимум выхода (ступени)
+    water_sp_min: float = 30.0  # мин. уставка воды при нулевом спросе, °C
+    water_sp_max: float = 75.0  # макс. уставка воды при полном спросе, °C
     min_hold: float = 120.0  # мин. время между сменами ступени, с
     deadband: float = 0.1  # зона нечувствительности, °C
 
@@ -125,20 +127,27 @@ class ThermalModel:
         return self.temp
 
 
-# Диапазон уставки теплоносителя, которым ПИД управляет котлом.
-# Котёл сам держит эту уставку и набирает/сбрасывает ступени.
+# Диапазон уставки теплоносителя, которым ПИД управляет котлом (по умолчанию).
+# Настраивается сущностями «ПИД: мин./макс. уставка воды» — важно для систем
+# с узлом подмеса: выше уставки термоклапана рост даёт прибавки в пол.
 WATER_SP_MIN = 30
 WATER_SP_MAX = 75
 
 
-def demand_to_water_sp(demand: float, output_max: float = 3.0) -> int:
+def demand_to_water_sp(
+    demand: float,
+    output_max: float = 3.0,
+    sp_min: float = WATER_SP_MIN,
+    sp_max: float = WATER_SP_MAX,
+) -> int:
     """Спрос ПИД (в условных ступенях 0..output_max) -> уставка теплоносителя.
 
     Именно уставкой воды ПИД управляет котлом ZOTA Lux: у котла нет команды
     принудительного нагрева, но уставку воды он держит неукоснительно.
     """
+    lo, hi = sorted((sp_min, sp_max))  # защита от вывернутого диапазона
     frac = max(0.0, min(1.0, demand / output_max))
-    return round(WATER_SP_MIN + frac * (WATER_SP_MAX - WATER_SP_MIN))
+    return round(lo + frac * (hi - lo))
 
 
 # --- Самообучение: реле-метод (Åström–Hägglund / Зиглер–Никольс) ------------

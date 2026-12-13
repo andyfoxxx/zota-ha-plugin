@@ -217,6 +217,8 @@ class RegulationManager:
         p.ki = float(options.get("pid_ki", p.ki))
         p.kd = float(options.get("pid_kd", p.kd))
         p.min_hold = float(options.get("pid_min_hold", p.min_hold))
+        p.water_sp_min = float(options.get("pid_water_sp_min", p.water_sp_min))
+        p.water_sp_max = float(options.get("pid_water_sp_max", p.water_sp_max))
         self.pid_sensor = options.get("pid_sensor") or None
 
     async def pid_step(self, measurement: float) -> int:
@@ -269,9 +271,12 @@ class RegulationManager:
                 self._last_power_on = want_on
                 self._last_power_change = now
 
-        # уставка теплоносителя — пропорционально спросу
+        # уставка теплоносителя — пропорционально спросу (диапазон настраиваемый)
         if want_on:
-            water_sp = demand_to_water_sp(demand, self.pid.params.output_max)
+            p = self.pid.params
+            water_sp = demand_to_water_sp(
+                demand, p.output_max, p.water_sp_min, p.water_sp_max
+            )
             if water_sp != self._last_water_sp:
                 await self.client.set_coolant_setpoint(water_sp)
                 self._last_water_sp = water_sp

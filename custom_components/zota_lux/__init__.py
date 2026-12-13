@@ -47,6 +47,8 @@ OPT_PID_KP = "pid_kp"
 OPT_PID_KI = "pid_ki"
 OPT_PID_KD = "pid_kd"
 OPT_PID_MIN_HOLD = "pid_min_hold"
+OPT_PID_WATER_SP_MIN = "pid_water_sp_min"
+OPT_PID_WATER_SP_MAX = "pid_water_sp_max"
 
 
 @dataclass
@@ -77,6 +79,8 @@ class ZotaLuxHassData:
             OPT_PID_KI: p.ki,
             OPT_PID_KD: p.kd,
             OPT_PID_MIN_HOLD: p.min_hold,
+            OPT_PID_WATER_SP_MIN: p.water_sp_min,
+            OPT_PID_WATER_SP_MAX: p.water_sp_max,
         }
         self.hass.config_entries.async_update_entry(self.entry, options=options)
 

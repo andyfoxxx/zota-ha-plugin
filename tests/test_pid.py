@@ -91,3 +91,19 @@ def test_pid_respects_stage_bounds_in_simulation() -> None:
         stages = pid.stage(model.temp, now)
         assert 0 <= stages <= 3
         model.step(stages, 30.0)
+
+
+def test_demand_to_water_sp_custom_range() -> None:
+    """Диапазон уставки воды настраиваемый — важно для узла подмеса:
+    полезный диапазон упирается в уставку термоклапана."""
+    from pid import demand_to_water_sp
+
+    # дефолт
+    assert demand_to_water_sp(0) == 30
+    assert demand_to_water_sp(3) == 75
+    # узел подмеса на ~35 C: полезный диапазон 30..45
+    assert demand_to_water_sp(0, 3.0, 30, 45) == 30
+    assert demand_to_water_sp(3, 3.0, 30, 45) == 45
+    assert demand_to_water_sp(1.5, 3.0, 30, 45) == 38  # середина
+    # защита от вывернутого диапазона
+    assert demand_to_water_sp(3, 3.0, 45, 35) == 45

@@ -189,3 +189,10 @@ def test_no_data_sentinel_255_filtered() -> None:
     d.weather_ust = 47
     st = cl._state_from_data(d, BoilerInfo())
     assert st.setpoints.weather == 47
+
+
+def test_pid_water_range_options_roundtrip(manager) -> None:
+    m, _ = manager
+    m.apply_pid_options({"pid_water_sp_min": 30, "pid_water_sp_max": 45})
+    assert m.pid.params.water_sp_min == 30
+    assert m.pid.params.water_sp_max == 45
