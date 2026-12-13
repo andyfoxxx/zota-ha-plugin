@@ -184,3 +184,13 @@ def test_analysis_by_half_period() -> None:
             break
     assert result is not None, tuner.analyze_note
     assert result.period_s > 300
+
+
+def test_autotune_without_target_centers_on_current_temp() -> None:
+    """Без явной цели подбор стартует вокруг текущей температуры:
+    никакой «доводки» — важно для тёплых полов с массивной стяжкой."""
+    tuner = RelayAutoTuner(None)
+    out = tuner.relay_output(24.7, 0.0)
+    assert tuner.target == 24.5  # центр округлён до 0.5 °C
+    assert tuner.phase == "раскачка"  # сразу раскачка, без доводки
+    assert tuner.osc_started == 0.0

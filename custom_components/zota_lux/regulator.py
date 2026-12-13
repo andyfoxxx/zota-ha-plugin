@@ -102,7 +102,12 @@ class RegulationManager:
         return info
 
     def start_autotune(self, target: float | None = None) -> None:
-        """Запуск реле-автоподбора (раскачка 2-6 часов, затем новые Kp/Ki/Kd)."""
+        """Запуск реле-автоподбора.
+
+        По умолчанию раскачка идёт вокруг ТЕКУЩЕЙ температуры — так подбор
+        работает и на системах с большой инерцией (тёплый пол со стяжкой),
+        где «доводка» до цели пользователя может занять часы.
+        """
         if self.mode != RegulationMode.PID:
             raise RuntimeError(
                 "Автоподбор работает только в режиме «PID-регулятор» — "
@@ -114,16 +119,16 @@ class RegulationManager:
             )
         if self.autotuner is not None and self.autotuner.running:
             return
-        self.autotuner = RelayAutoTuner(
-            target if target is not None else self.pid.params.setpoint
-        )
+        self.autotuner = RelayAutoTuner(target)
         self.tune_status = "running"
-        _LOGGER.info("ПИД: автоподбор запущен (цель %.1f °C)", self.autotuner.target)
+        center = self.autotuner.target
+        _LOGGER.info("ПИД: автоподбор запущен (центр %.1f °C)", center or -1)
         self._notify(
             "Автоподбор ПИД запущен",
-            f"Регулятор 2–6 часов будет мягко раскачивать температуру вокруг "
-            f"{self.autotuner.target:.1f} °C для измерения инерционности дома. "
-            f"Не меняйте настройки. Отменить — повторным нажатием кнопки.",
+            "Регулятор будет мягко раскачивать температуру вокруг текущего "
+            "уровня (±0.4 °C), чтобы измерить инерционность системы. "
+            "Не выключайте котёл и не меняйте настройки. Отменить — повторным "
+            "нажатием кнопки.",
         )
 
     def stop_autotune(self, cancelled: bool = True) -> None:

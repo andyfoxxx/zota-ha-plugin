@@ -164,9 +164,9 @@ class RelayConfig:
     hysteresis: float = 0.4  # полуколебание вокруг цели, °C
     relay_high: float = 2.4  # спрос в верхней фазе (условные ступени)
     relay_low: float = 0.0  # нижняя фаза: котёл выключен
-    warmup_timeout: float = 3 * 3600  # лимит этапа доводки к цели, с
+    warmup_timeout: float = 6 * 3600  # лимит доводки (для явной цели), с
     min_duration: float = 1.0 * 3600  # минимум данных раскачки для расчёта, с
-    max_duration: float = 12 * 3600  # предел времени раскачки, с
+    max_duration: float = 24 * 3600  # предел раскачки (инерционные полы!), с
     abort_delta: float = 2.5  # отклонение от цели -> аварийный стоп, °C
     min_amplitude: float = 0.02  # ниже — колебания не измерить, °C
     max_amplitude: float = 2.5  # выше — небезопасно, °C
@@ -201,8 +201,11 @@ class RelayAutoTuner:
          Ki = Kp/(0.5*Tu),  Kd = Kp*(0.125*Tu).
     """
 
-    def __init__(self, target: float, config: RelayConfig | None = None) -> None:
+    def __init__(self, target: float | None, config: RelayConfig | None = None) -> None:
         self.config = config or RelayConfig()
+        # цель подбора: если не задана — центрируемся по текущей температуре
+        # (для тёплых полов с массивной стяжкой «доводка» до цели пользователя
+        # может занимать часы и не нужна: динамика системы везде одинакова)
         self.target = target
         self.status = "running"
         self.phase = PHASE_WARMUP
@@ -222,6 +225,11 @@ class RelayAutoTuner:
         cfg = self.config
         if self.started is None:
             self.started = now
+        if self.target is None:
+            # автотюн вокруг текущей температуры: стартуем сразу с раскачки
+            self.target = round(temp * 2) / 2
+            self.phase = PHASE_OSCILLATING
+            self.osc_started = now
         self.samples.append((now, temp))
         dev = temp - self.target
 
