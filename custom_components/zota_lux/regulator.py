@@ -145,11 +145,32 @@ class RegulationManager:
         if self.on_tune_event is not None:
             self.on_tune_event(title, message)
 
+    def _sanitize_params(self, source: str) -> None:
+        """Ограничить параметры физически разумными границами.
+
+        Формулы ЗН честно переносят измеренный период — а он может быть
+        искажён суточной цикличностью (солнце/погода/уклад жизни). Без
+        ограничений Kd выходит в тысячи и превращает квантование датчика
+        в постоянное дёрганье котла.
+        """
+        p = self.pid.params
+        raw = (p.kp, p.ki, p.kd)
+        p.kp = round(min(max(p.kp, 0.1), 5.0), 2)
+        p.ki = min(max(p.ki, 0.0001), 0.005)
+        p.kd = min(max(p.kd, 0.0), 500.0)
+        if raw != (p.kp, p.ki, p.kd):
+            _LOGGER.warning(
+                "ПИД: параметры приведены к разумным границам (%s): "
+                "было Kp=%s Ki=%s Kd=%s -> стало Kp=%s Ki=%s Kd=%s",
+                source, raw[0], raw[1], raw[2], p.kp, p.ki, p.kd,
+            )
+
     def _apply_tuning(self, result: TuningResult) -> None:
         p = self.pid.params
         p.kp = result.kp
         p.ki = result.ki
         p.kd = result.kd
+        self._sanitize_params("автоподбор")
         self.pid.reset()
         self.last_tuning = result
         self.tune_status = "done"
@@ -225,6 +246,7 @@ class RegulationManager:
         p.water_sp_min = float(options.get("pid_water_sp_min", p.water_sp_min))
         p.water_sp_max = float(options.get("pid_water_sp_max", p.water_sp_max))
         self.pid_sensor = options.get("pid_sensor") or None
+        self._sanitize_params("загрузка настроек")
 
     async def pid_step(self, measurement: float) -> int:
         """Один шаг регулятора: спрос -> управление котлом.

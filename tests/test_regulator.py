@@ -196,3 +196,12 @@ def test_pid_water_range_options_roundtrip(manager) -> None:
     m.apply_pid_options({"pid_water_sp_min": 30, "pid_water_sp_max": 45})
     assert m.pid.params.water_sp_min == 30
     assert m.pid.params.water_sp_max == 45
+
+
+async def test_params_sanitized_on_load(manager) -> None:
+    """Безумные значения из старого автоподбора приводятся к разумным."""
+    m, _ = manager
+    m.apply_pid_options({"pid_kp": 1.8, "pid_ki": 0.000044, "pid_kd": 18472.2})
+    assert m.pid.params.kp == 1.8       # в пределах нормы
+    assert m.pid.params.ki >= 0.0001    # поднято до минимума
+    assert m.pid.params.kd <= 500.0     # обрезано

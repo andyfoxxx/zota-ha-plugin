@@ -107,3 +107,15 @@ def test_demand_to_water_sp_custom_range() -> None:
     assert demand_to_water_sp(1.5, 3.0, 30, 45) == 38  # середина
     # защита от вывернутого диапазона
     assert demand_to_water_sp(3, 3.0, 45, 35) == 45
+
+
+def test_derivative_clamped_against_sensor_quantization() -> None:
+    """Огромный Kd не должен превращать шаг датчика 0.1 C в скачок выхода."""
+    pid = PidController(PidParams(kp=1.8, ki=0.000044, kd=18472.0, setpoint=24.0, deadband=0.1))
+    pid.compute(23.0, 0.0)
+    u1 = pid.compute(23.1, 30.0)   # шаг +0.1 C за 30 с = квантование датчика
+    u2 = pid.compute(23.0, 60.0)   # и обратно
+    # вклад производной ограничен половиной диапазона (1.5 ступени)
+    base = 1.8 * (24.0 - 23.0)
+    assert abs(u1 - base) <= 3.0
+    assert abs(u2 - 1.8 * (24.0 - 23.0)) <= 3.0

@@ -76,11 +76,17 @@ class PidController:
             s.integral = max(lo, min(hi, candidate))
 
         # производная по измерению (не по ошибке — без скачка при смене уставки)
-        derivative = 0.0
+        deriv_term = 0.0
         if dt > 0 and s.last_measurement is not None:
             derivative = -(measurement - s.last_measurement) / dt
+            # защита от квантования датчика: вклад производной ограничен
+            # половиной диапазона выхода — иначе большой Kd превращает
+            # шаг 0.1 °C в скачок на десятки «ступеней»
+            deriv_term = p.kd * derivative
+            limit = (p.output_max - p.output_min) * 0.5
+            deriv_term = max(-limit, min(limit, deriv_term))
 
-        u = p.kp * error + p.ki * s.integral + p.kd * derivative
+        u = p.kp * error + p.ki * s.integral + deriv_term
         u = max(p.output_min, min(p.output_max, u))
 
         s.last_measurement = measurement
@@ -339,10 +345,15 @@ class RelayAutoTuner:
         basis = "по полупериоду" if len(crossings) == 2 else f"пересечений {len(crossings)}"
         self.analyze_note = f"{basis}, период {period / 60:.0f} мин, амплитуда {amplitude:.2f} °C"
         d = (cfg.relay_high - cfg.relay_low) / 2
+        # период длиннее 8 ч почти наверняка «суточная наводка» (солнце,
+        # погода, жизненный уклад) — ограничиваем для формул ЗН
+        zn_period = min(period, 8 * 3600.0)
         ku = 4 * d / (3.14159265 * amplitude)
         kp = 0.6 * ku
-        ti = 0.5 * period  # сек
-        td = 0.125 * period
+        ti = 0.5 * zn_period  # сек
+        td = 0.125 * zn_period
+        if zn_period < period:
+            self.analyze_note += " (период ограничен 8 ч для расчёта)"
         return TuningResult(
             kp=round(kp, 2),
             ki=round(kp / ti, 6),
