@@ -208,7 +208,9 @@ class RegulationManager:
         """Switch the regulation mode and configure the boiler accordingly.
 
         ``weather_coeff``/``weather_air`` — текущие значения погодозависимого
-        (чтобы выключение не затирало настройки пользователя).
+        (чтобы переключение режима не затирало настройки пользователя).
+        ``weather_air`` — сырой байт от котла (в т.ч. 0xFF = «нет данных»),
+        он возвращается котлу без подмены значений.
         """
         _LOGGER.info("Переключение способа регулирования: %s -> %s", self.mode, mode)
         try:

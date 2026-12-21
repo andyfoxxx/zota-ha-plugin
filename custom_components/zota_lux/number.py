@@ -72,12 +72,15 @@ async def _set_power_kw(data: ZotaLuxHassData, value: float) -> None:
 
 async def _set_weather_coeff(data: ZotaLuxHassData, value: float) -> None:
     coeff = int(value)
-    await data.client.set_weather_cfg(coeff, data.state.weather.air_ust)
+    # Незатронутое поле (t помещения) отправляем ровно тем байтом,
+    # который котёл сообщил сам (в т.ч. 0xFF = «нет данных»).
+    await data.client.set_weather_cfg(coeff, data.state.weather.air_ust_raw)
 
 
 async def _set_weather_air(data: ZotaLuxHassData, value: float) -> None:
-    coeff = data.state.weather.coeff or 25  # включаем погоду с коэффициентом по умолчанию
-    await data.client.set_weather_cfg(coeff, int(value))
+    # Коэффициент отправляем как есть (0 = погодозависимое выключено):
+    # изменение t помещения не должно включать погодозависимое регулирование.
+    await data.client.set_weather_cfg(data.state.weather.coeff, int(value))
 
 
 async def _set_tcorr_room(data: ZotaLuxHassData, value: float) -> None:

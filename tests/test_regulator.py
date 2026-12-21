@@ -184,11 +184,15 @@ def test_no_data_sentinel_255_filtered() -> None:
     st = cl._state_from_data(d, BoilerInfo())
     assert st.setpoints.weather is None
     assert st.setpoints.thermostat is None
-    assert st.weather.air_ust == 0
+    assert st.weather.air_ust is None  # «нет данных», а не 0
+    assert st.weather.air_ust_raw == 255  # сырой байт сохраняется для записи
     # валидные значения сохраняются
     d.weather_ust = 47
+    d.weather_air_ust = 21
     st = cl._state_from_data(d, BoilerInfo())
     assert st.setpoints.weather == 47
+    assert st.weather.air_ust == 21
+    assert st.weather.air_ust_raw == 21
 
 
 def test_pid_water_range_options_roundtrip(manager) -> None:

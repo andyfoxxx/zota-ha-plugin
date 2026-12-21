@@ -68,7 +68,7 @@ async def _set_regulation_source(data: ZotaLuxHassData, option: str) -> None:
     await data.regulator.set_mode(
         RegulationMode(option),
         weather_coeff=state.weather.coeff,
-        weather_air=state.weather.air_ust,
+        weather_air=state.weather.air_ust_raw,
         thermostat_mode=state.states.thermostat_mode,
     )
     data.save_pid_options()

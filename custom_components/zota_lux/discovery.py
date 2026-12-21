@@ -11,8 +11,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
-import os
-import socket
 from dataclasses import dataclass
 
 try:  # в составе пакета интеграции
@@ -48,16 +46,23 @@ class FoundBoiler:
         return " — ".join(parts)
 
 
-def networks_from_supervisor(payload: dict) -> list[ipaddress.IPv4Network]:
-    """Подсети из ответа Supervisor API /network/info."""
+def networks_from_adapters(adapters: list[dict]) -> list[ipaddress.IPv4Network]:
+    """Приватные IPv4-подсети из данных сетевых адаптеров Home Assistant.
+
+    Формат ``adapters`` — результат ``network.async_get_adapters()``.
+    """
     nets: list[ipaddress.IPv4Network] = []
-    for iface in payload.get("data", {}).get("interfaces", []):
-        if not iface.get("enabled") or not iface.get("connected"):
+    for adapter in adapters:
+        if not adapter.get("enabled") or not adapter.get("connected"):
             continue
-        ipv4 = iface.get("ipv4") or {}
-        for addr in ipv4.get("address") or []:
+        for ipv4 in adapter.get("ipv4") or []:
+            addr = ipv4.get("address")
+            if not addr:
+                continue
             try:
-                net = ipaddress.ip_network(addr, strict=False)
+                net = ipaddress.ip_network(
+                    f"{addr}/{ipv4.get('network_prefix', 24)}", strict=False
+                )
             except ValueError:
                 continue
             if isinstance(net, ipaddress.IPv4Network) and net.is_private:
@@ -65,38 +70,12 @@ def networks_from_supervisor(payload: dict) -> list[ipaddress.IPv4Network]:
     return nets
 
 
-def networks_from_local_ip() -> list[ipaddress.IPv4Network]:
-    """Запасной вариант: подсеть по локальному IP процесса (предполагаем /24)."""
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-        addr = ipaddress.ip_address(ip)
-        if addr.is_private:
-            return [ipaddress.ip_network(f"{ip}/24", strict=False)]
-    except OSError:
-        pass
-    return []
-
-
 async def async_candidate_networks(hass) -> list[ipaddress.IPv4Network]:  # noqa: ANN001
-    """Подсети для сканирования: Supervisor (HAOS) -> локальный IP."""
-    nets: list[ipaddress.IPv4Network] = []
-    token = os.environ.get("SUPERVISOR_TOKEN")
-    if token:
-        try:
-            session = __import__(
-                "homeassistant.helpers.aiohttp_client", fromlist=["async_get_clientsession"]
-            ).async_get_clientsession(hass)
-            resp = await session.get(
-                "http://supervisor/network/info",
-                headers={"X-Supervisor-Token": token},
-                timeout=5,
-            )
-            if resp.status == 200:
-                nets = networks_from_supervisor(await resp.json())
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("Supervisor API недоступен, использую локальный IP")
-    if not nets:
-        nets = networks_from_local_ip()
+    """Подсети для сканирования: адаптеры Home Assistant (без блокирующих вызовов)."""
+    # Локальный импорт: модуль используется и вне HA (инструменты, тесты).
+    from homeassistant.components import network
+
+    nets = networks_from_adapters(await network.async_get_adapters(hass))
 
     # ограничиваем размер сканируемой подсети
     out: list[ipaddress.IPv4Network] = []
@@ -176,7 +155,8 @@ async def async_discover_boilers(hass, timeout: float = 15.0) -> list[FoundBoile
     try:
         nets = await asyncio.wait_for(async_candidate_networks(hass), timeout)
     except asyncio.TimeoutError:
-        nets = networks_from_local_ip()
+        # без сетей не сканируем: пользователь укажет IP вручную
+        nets = []
 
     found: list[FoundBoiler] = []
     for net in nets:

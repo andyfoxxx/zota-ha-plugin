@@ -66,6 +66,13 @@ def test_set_limits_enforced() -> None:
         proto.build_set_air(4)  # ниже AIR_MIN
 
 
+def test_set_weather_cfg_sends_raw_bytes() -> None:
+    # Незатронутое поле возвращается котлу ровно как есть,
+    # включая 0xFF = «нет данных» (без подмены на 0 или 25).
+    assert proto.build_set_weather_cfg(25, 255)[-2:] == bytes((25, 255))
+    assert proto.build_set_weather_cfg(0, 26)[-2:] == bytes((0, 26))
+
+
 def test_parse_info() -> None:
     frame = proto.Frame.parse(REPLY_INFO)
     assert frame.link == proto.Link.BOILER

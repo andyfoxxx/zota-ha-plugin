@@ -72,8 +72,9 @@ class WeatherConfig:
 
     enabled: bool = False  # coeff > 0
     active: bool = False  # котёл реально использует погоду (states.weather_active)
-    coeff: int = 0  # коэффициент (0..60)
-    air_ust: int = 0  # заданная t воздуха при +? °C (5..35)
+    coeff: int = 0  # коэффициент (0..60), 0 = выключено
+    air_ust: int | None = None  # заданная t воздуха (5..35), None = «нет данных» (0xFF)
+    air_ust_raw: int = 0xFF  # сырой байт от котла — возвращается как есть при записи
 
 
 @dataclass(slots=True)

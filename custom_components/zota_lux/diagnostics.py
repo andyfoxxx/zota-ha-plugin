@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from . import ZotaLuxHassData
 from .const import CONF_BOILER_ID, CONF_PASSWORD, DOMAIN
 
-TO_REDACT = {CONF_PASSWORD, CONF_BOILER_ID}
+TO_REDACT = {CONF_PASSWORD, CONF_BOILER_ID, "serial"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -23,6 +23,7 @@ async def async_get_config_entry_diagnostics(
     state = data.state
     return {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
-        "state": asdict(state) if state else None,
+        # state.info.serial — тот же boiler_id, редактируем и его
+        "state": async_redact_data(asdict(state), TO_REDACT) if state else None,
         "last_update_success": data.coordinator.last_update_success,
     }

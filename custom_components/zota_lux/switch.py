@@ -80,13 +80,13 @@ async def _set_weather(data: ZotaLuxHassData, on: bool) -> None:
         await data.regulator.set_mode(
             RegulationMode.WEATHER,
             weather_coeff=state.weather.coeff,
-            weather_air=state.weather.air_ust,
+            weather_air=state.weather.air_ust_raw,
         )
     elif data.regulator.mode == RegulationMode.WEATHER:
         await data.regulator.set_mode(
             RegulationMode.COOLANT,
             weather_coeff=state.weather.coeff,
-            weather_air=state.weather.air_ust,
+            weather_air=state.weather.air_ust_raw,
         )
     data.save_pid_options()
 

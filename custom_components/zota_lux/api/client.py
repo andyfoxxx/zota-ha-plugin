@@ -80,7 +80,8 @@ def _state_from_data(data: proto.LuxData, info: BoilerInfo) -> ZotaState:
         enabled=data.weather_coeff > 0,
         active=bool(data.states.get("weather_active")),
         coeff=data.weather_coeff,
-        air_ust=weather_air if weather_air is not None else 0,
+        air_ust=weather_air,
+        air_ust_raw=data.weather_air_ust,
     )
     state.misc = MiscConfig(
         use_on_delay=bool(misc.get("use_on_delay")),

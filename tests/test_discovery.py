@@ -14,42 +14,34 @@ from discovery import (  # noqa: E402
     FoundBoiler,
     _probe_boiler,
     _scan_port,
-    networks_from_supervisor,
+    networks_from_adapters,
 )
 from pid import PidParams  # noqa: E402, F401  (проверка, что пакет грузится)
 
-SUPERVISOR_SAMPLE = {
-    "result": "ok",
-    "data": {
-        "interfaces": [
-            {
-                "interface": "enp1s0",
-                "enabled": True,
-                "connected": True,
-                "ipv4": {
-                    "address": ["192.168.88.52/24"],
-                    "gateway": "192.168.88.1",
-                },
-            },
-            {
-                "interface": "wlan0",
-                "enabled": False,
-                "connected": False,
-                "ipv4": {"address": ["10.0.0.5/24"]},
-            },
-            {
-                "interface": "docker0",
-                "enabled": True,
-                "connected": True,
-                "ipv4": {"address": ["172.17.0.1/16"]},
-            },
-        ]
+ADAPTERS_SAMPLE = [
+    {
+        "name": "enp1s0",
+        "enabled": True,
+        "connected": True,
+        "ipv4": [{"address": "192.168.88.52", "network_prefix": 24}],
     },
-}
+    {
+        "name": "wlan0",
+        "enabled": False,
+        "connected": False,
+        "ipv4": [{"address": "10.0.0.5", "network_prefix": 24}],
+    },
+    {
+        "name": "docker0",
+        "enabled": True,
+        "connected": True,
+        "ipv4": [{"address": "172.17.0.1", "network_prefix": 16}],
+    },
+]
 
 
-def test_networks_from_supervisor_skips_disabled() -> None:
-    nets = networks_from_supervisor(SUPERVISOR_SAMPLE)
+def test_networks_from_adapters_skips_disabled() -> None:
+    nets = networks_from_adapters(ADAPTERS_SAMPLE)
     as_str = [str(n) for n in nets]
     assert "192.168.88.0/24" in as_str  # рабочий интерфейс
     assert not any(n.startswith("10.0.0") for n in as_str)  # выключенный wlan пропущен
