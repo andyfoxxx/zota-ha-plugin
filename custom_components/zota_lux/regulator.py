@@ -37,6 +37,12 @@ _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_WEATHER_COEFF = 25
 
+# Ограничение частоты записи уставки воды: каждая запись может сдвинуть
+# пороги ступеней котла и вызвать лишнее переключение силовых реле.
+SP_WRITE_INTERVAL = 600.0  # мин. пауза между записями, с
+SP_WRITE_MIN_INTERVAL = 300.0  # мин. пауза для «больших» изменений, с
+SP_WRITE_MIN_DELTA = 2  # «большое» изменение, °C
+
 
 class RegulationMode(StrEnum):
     COOLANT = "coolant"
@@ -67,6 +73,7 @@ class RegulationManager:
         self._last_power_on: bool | None = None
         self._last_power_change: float | None = None
         self._last_water_sp: int | None = None
+        self._last_sp_write: float | None = None
         # самообучение (реле-метод)
         self.autotuner: RelayAutoTuner | None = None
         self.tune_status: str = "off"  # off / running / done / failed
@@ -224,6 +231,7 @@ class RegulationManager:
             self._last_power_on = None
             self._last_power_change = None
             self._last_water_sp = None
+            self._last_sp_write = None
         self.mode = mode
 
     async def _set_thermostat_mode(self, mode: int) -> None:
@@ -298,12 +306,24 @@ class RegulationManager:
                 self._last_power_on = want_on
                 self._last_power_change = now
 
-        # уставка теплоносителя — пропорционально спросу (диапазон настраиваемый)
+        # уставка теплоносителя — пропорционально спросу (диапазон настраиваемый),
+        # но не чаще SP_WRITE_INTERVAL: частые записи дёргают ступени котла
         if want_on:
             p = self.pid.params
             water_sp = demand_to_water_sp(
                 demand, p.output_max, p.water_sp_min, p.water_sp_max
             )
-            if water_sp != self._last_water_sp:
+            changed = water_sp != self._last_water_sp
+            elapsed = now - (self._last_sp_write or 0.0)
+            big_change = (
+                self._last_water_sp is None
+                or abs(water_sp - self._last_water_sp) >= SP_WRITE_MIN_DELTA
+            )
+            if changed and (
+                self._last_sp_write is None
+                or elapsed >= SP_WRITE_INTERVAL
+                or (big_change and elapsed >= SP_WRITE_MIN_INTERVAL)
+            ):
                 await self.client.set_coolant_setpoint(water_sp)
                 self._last_water_sp = water_sp
+                self._last_sp_write = now

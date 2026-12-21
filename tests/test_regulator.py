@@ -93,8 +93,8 @@ async def test_pid_step_modulates_water_setpoint(manager) -> None:
     m, client = manager
     m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 22,
                          "pid_min_hold": 0, "pid_sensor": "sensor.test"})
-    await m.pid_step(measurement=19.0)  # ошибка 3 -> спрос 3
-    await m.pid_step(measurement=21.0)  # ошибка 1 -> спрос 1
+    await m._apply_demand(3.0, 0.0)     # спрос 3 -> вода 75
+    await m._apply_demand(1.0, 400.0)   # спрос 1 -> вода 55 (через паузу)
     waters = [c[1] for c in client.calls if c[0] == "water"]
     assert len(waters) == 2
     assert waters[0] > waters[1]  # чем меньше спрос, тем холоднее вода
@@ -205,3 +205,22 @@ async def test_params_sanitized_on_load(manager) -> None:
     assert m.pid.params.kp == 1.8       # в пределах нормы
     assert m.pid.params.ki >= 0.0001    # поднято до минимума
     assert m.pid.params.kd <= 500.0     # обрезано
+
+
+async def test_water_sp_writes_throttled(manager) -> None:
+    """Частые мелкие смены уставки воды не пишутся в котёл — бережём реле ступеней."""
+    m, client = manager
+    m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 22,
+                         "pid_min_hold": 0, "pid_sensor": "s",
+                         "pid_water_sp_min": 30, "pid_water_sp_max": 60})
+    waters = lambda: [c for c in client.calls if c[0] == "water"]
+
+    await m._apply_demand(3.0, 100.0)    # первая запись: sp=60
+    assert waters() == [("water", 60)]
+    await m._apply_demand(2.9, 130.0)    # мелкое изменение (sp=59) через 30 с
+    assert len(waters()) == 1            # не записано
+    await m._apply_demand(1.5, 500.0)    # большое изменение (sp=45) через ~6 мин
+    assert waters()[-1] == ("water", 45)
+    n = len(waters())
+    await m._apply_demand(1.4, 530.0)    # ещё мелкое сразу после записи
+    assert len(waters()) == n            # снова пропущено

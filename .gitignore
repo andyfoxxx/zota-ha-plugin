@@ -1,9 +1,8 @@
 # Reverse-engineering artifacts (large binaries, third-party code)
 tools/re/
 
-# Captures contain private traffic dumps
-captures/*.pcap
-captures/*.har
+# Captures contain private data (HA db, settings dumps with tokens) — never commit!
+captures/
 
 __pycache__/
 *.py[cod]
