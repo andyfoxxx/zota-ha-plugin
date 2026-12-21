@@ -22,10 +22,10 @@
         "title": "Connect to the ZOTA LAN module",
         "description": "If discovery found nothing — enter the address manually. ID and password are optional.",
         "data": {
-          "host": "Module IP address",
-          "port": "TCP port",
-          "boiler_id": "Boiler ID (optional)",
-          "password": "Network password (optional)"
+          "host": "[%key:component::zota_lux::config::step::user::data::host%]",
+          "port": "[%key:component::zota_lux::config::step::user::data::port%]",
+          "boiler_id": "[%key:component::zota_lux::config::step::user::data::boiler_id%]",
+          "password": "[%key:component::zota_lux::config::step::user::data::password%]"
         }
       }
     },
