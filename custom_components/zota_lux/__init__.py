@@ -25,6 +25,7 @@ from .const import (
     MANUFACTURER,
 )
 from .coordinator import ZotaLuxCoordinator
+from .forecast import forecast_temp, order_weather_entities
 from .regulator import RegulationManager, RegulationMode
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,17 +96,7 @@ class ZotaLuxHassData:
         self.hass.config_entries.async_update_entry(self.entry, options=options)
 
 
-def _find_weather_entity(hass: HomeAssistant) -> str | None:
-    """Погодная сущность для прогноза: предпочтительно met.no."""
-    candidates = [
-        e for e in hass.states.async_entity_ids("weather") if e not in ("unknown",)
-    ]
-    if not candidates:
-        return None
-    for ent in candidates:
-        if "met_no" in ent or "met.no" in ent:
-            return ent
-    return sorted(candidates)[0]
+
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -164,44 +155,58 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
     regulator.on_params_changed = data.save_pid_options
 
-    # провайдер погоды для feedforward: прогноз met.no (weather.get_forecasts)
-    # либо текущая уличная температура из котла (horizon = 0)
+    # провайдер погоды для feedforward: прогноз первой погодной сущности,
+    # которая реально его отдаёт (met.no, Open-Meteo и т.п., сервис
+    # weather.get_forecasts); если прогноза нет — текущая температура улицы
+    # из котла. Рабочая сущность запоминается, чтобы не перебирать заново.
+    _fc: dict[str, Any] = {"entity_id": "", "warned": False}
+
     async def _forecast_provider(horizon_hours: float) -> float | None:
         state = data.state
         if horizon_hours <= 0:
             return state.temperatures.outdoor
-        entity_id = _find_weather_entity(hass)
-        if entity_id is None:
-            return state.temperatures.outdoor  # прогноза нет — текущая
-        resp = await hass.services.async_call(
-            "weather",
-            "get_forecasts",
-            {"type": "hourly", "entity_id": entity_id},
-            blocking=True,
-            return_response=True,
-        )
-        entries = (resp.get(entity_id) or {}).get("forecast") or []
-        if not entries:
-            return None
-        import datetime as _dt
 
-        target = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=horizon_hours)
-        best = None
-        best_delta = None
-        for item in entries:
+        ids = [e for e in hass.states.async_entity_ids("weather")]
+        states_map = {
+            e: (st.state if (st := hass.states.get(e)) is not None else "")
+            for e in ids
+        }
+        candidates = order_weather_entities(ids, states_map)
+        cached = _fc["entity_id"]
+        if cached in candidates:
+            candidates.remove(cached)
+            candidates.insert(0, cached)
+
+        for entity_id in candidates:
             try:
-                when = _dt.datetime.fromisoformat(str(item.get("datetime")))
-            except (TypeError, ValueError):
+                resp = await hass.services.async_call(
+                    "weather",
+                    "get_forecasts",
+                    {"type": "hourly", "entity_id": entity_id},
+                    blocking=True,
+                    return_response=True,
+                )
+            except Exception as err:  # noqa: BLE001 — источник один из многих
+                _LOGGER.debug("ПИД: прогноз %s недоступен: %s", entity_id, err)
                 continue
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=_dt.timezone.utc)
-            delta = abs((when - target).total_seconds())
-            if best_delta is None or delta < best_delta:
-                best, best_delta = item, delta
-        if best is None:
-            return None
-        temp = best.get("temperature")
-        return float(temp) if temp is not None else None
+            entries = (resp.get(entity_id) or {}).get("forecast") or []
+            temp = forecast_temp(entries, horizon_hours)
+            if temp is not None:
+                if cached != entity_id:
+                    _LOGGER.info("ПИД: прогноз погоды беру из %s", entity_id)
+                    _fc["entity_id"] = entity_id
+                _fc["warned"] = False
+                return temp
+
+        # ни одна сущность не дала прогноз — работаем по текущей улице
+        if not _fc["warned"]:
+            _LOGGER.warning(
+                "ПИД: погодный прогноз недоступен ни от одной сущности weather "
+                "(met.no может отклонять запросы) — компенсация работает по "
+                "текущей температуре улицы с датчика котла"
+            )
+            _fc["warned"] = True
+        return state.temperatures.outdoor
 
     regulator.forecast_provider = _forecast_provider
 
