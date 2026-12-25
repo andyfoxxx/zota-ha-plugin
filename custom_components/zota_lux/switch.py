@@ -91,6 +91,12 @@ async def _set_weather(data: ZotaLuxHassData, on: bool) -> None:
     data.save_pid_options()
 
 
+async def _set_weather_trim(data: ZotaLuxHassData, on: bool) -> None:
+    """Заблаговременная погодная компенсация ПИД (feedforward)."""
+    data.regulator.weather_enabled = on
+    data.save_pid_options()
+
+
 async def _set_water_warn(data: ZotaLuxHassData, on: bool) -> None:
     misc = data.state.misc
     await data.client.set_low_water_warn(on, misc.low_water_warn)
@@ -118,6 +124,16 @@ SWITCHES: tuple[ZotaSwitchEntityDescription, ...] = (
         device_group="weather",
         is_on_data_fn=lambda d: d.regulator.mode.value == "weather",
         set_fn=_set_weather,
+    ),
+    ZotaSwitchEntityDescription(
+        key="weather_trim",
+        translation_key="weather_trim",
+        name="ПИД: погодная компенсация",
+        icon="mdi:weather-partly-cloudy",
+        device_group="pid",
+        entity_category=EntityCategory.CONFIG,
+        is_on_data_fn=lambda d: d.regulator.weather_enabled,
+        set_fn=_set_weather_trim,
     ),
     ZotaSwitchEntityDescription(
         key="low_water_warn_enable",

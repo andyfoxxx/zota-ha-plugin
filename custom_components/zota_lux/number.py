@@ -117,6 +117,17 @@ def _tm_setter(
 
 # --- descriptions ----------------------------------------------------------
 
+def _reg_value(attr: str) -> Callable[[ZotaLuxHassData], float | None]:
+    return lambda d: getattr(d.regulator, attr)
+
+
+def _reg_setter(attr: str, cast=float):  # noqa: ANN001
+    async def _set(data: ZotaLuxHassData, value: float) -> None:
+        setattr(data.regulator, attr, cast(value))
+        data.save_pid_options()
+
+    return _set
+
 async def _set_pid_setpoint(data: ZotaLuxHassData, value: float) -> None:
     """Уставка ПИД хранится в options записи конфигурации."""
     data.regulator.pid.params.setpoint = float(value)
@@ -497,6 +508,55 @@ NUMBERS: tuple[ZotaNumberEntityDescription, ...] = (
         value_fn=lambda s: None,
         value_data_fn=_pid_param_value("water_sp_max"),
         set_fn=_pid_param_setter("water_sp_max"),
+    ),
+
+    ZotaNumberEntityDescription(
+        key="pid_weather_horizon",
+        translation_key="pid_weather_horizon",
+        name="ПИД: горизонт прогноза",
+        icon="mdi:weather-cloudy-clock",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        native_min_value=0,
+        native_max_value=6,
+        native_step=0.5,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_reg_value("weather_horizon"),
+        set_fn=_reg_setter("weather_horizon"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_weather_coeff",
+        translation_key="pid_weather_coeff",
+        name="ПИД: коэффициент погодной компенсации",
+        icon="mdi:weather-snowy",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_unit_of_measurement="ступени/°C",
+        native_min_value=0,
+        native_max_value=0.5,
+        native_step=0.01,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_reg_value("weather_coeff"),
+        set_fn=_reg_setter("weather_coeff"),
+    ),
+    ZotaNumberEntityDescription(
+        key="pid_weather_balance",
+        translation_key="pid_weather_balance",
+        name="ПИД: балансная температура",
+        icon="mdi:thermometer-lines",
+        entity_category=EntityCategory.CONFIG,
+        device_group="pid",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        native_min_value=0,
+        native_max_value=30,
+        native_step=1,
+        mode=NumberMode.BOX,
+        value_fn=lambda s: None,
+        value_data_fn=_reg_value("weather_balance"),
+        set_fn=_reg_setter("weather_balance"),
     ),
 )
 

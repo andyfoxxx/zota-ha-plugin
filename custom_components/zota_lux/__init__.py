@@ -49,6 +49,11 @@ OPT_PID_KD = "pid_kd"
 OPT_PID_MIN_HOLD = "pid_min_hold"
 OPT_PID_WATER_SP_MIN = "pid_water_sp_min"
 OPT_PID_WATER_SP_MAX = "pid_water_sp_max"
+OPT_PID_WEATHER_ENABLED = "pid_weather_enabled"
+OPT_PID_WEATHER_SOURCE = "pid_weather_source"
+OPT_PID_WEATHER_HORIZON = "pid_weather_horizon"
+OPT_PID_WEATHER_COEFF = "pid_weather_coeff"
+OPT_PID_WEATHER_BALANCE = "pid_weather_balance"
 
 
 @dataclass
@@ -81,8 +86,26 @@ class ZotaLuxHassData:
             OPT_PID_MIN_HOLD: p.min_hold,
             OPT_PID_WATER_SP_MIN: p.water_sp_min,
             OPT_PID_WATER_SP_MAX: p.water_sp_max,
+            OPT_PID_WEATHER_ENABLED: self.regulator.weather_enabled,
+            OPT_PID_WEATHER_SOURCE: self.regulator.weather_source,
+            OPT_PID_WEATHER_HORIZON: self.regulator.weather_horizon,
+            OPT_PID_WEATHER_COEFF: self.regulator.weather_coeff,
+            OPT_PID_WEATHER_BALANCE: self.regulator.weather_balance,
         }
         self.hass.config_entries.async_update_entry(self.entry, options=options)
+
+
+def _find_weather_entity(hass: HomeAssistant) -> str | None:
+    """Погодная сущность для прогноза: предпочтительно met.no."""
+    candidates = [
+        e for e in hass.states.async_entity_ids("weather") if e not in ("unknown",)
+    ]
+    if not candidates:
+        return None
+    for ent in candidates:
+        if "met_no" in ent or "met.no" in ent:
+            return ent
+    return sorted(candidates)[0]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -140,6 +163,47 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # сохранение ПИД-параметров (в т.ч. после автоподбора)
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
     regulator.on_params_changed = data.save_pid_options
+
+    # провайдер погоды для feedforward: прогноз met.no (weather.get_forecasts)
+    # либо текущая уличная температура из котла (horizon = 0)
+    async def _forecast_provider(horizon_hours: float) -> float | None:
+        state = data.state
+        if horizon_hours <= 0:
+            return state.temperatures.outdoor
+        entity_id = _find_weather_entity(hass)
+        if entity_id is None:
+            return state.temperatures.outdoor  # прогноза нет — текущая
+        resp = await hass.services.async_call(
+            "weather",
+            "get_forecasts",
+            {"type": "hourly", "entity_id": entity_id},
+            blocking=True,
+            return_response=True,
+        )
+        entries = (resp.get(entity_id) or {}).get("forecast") or []
+        if not entries:
+            return None
+        import datetime as _dt
+
+        target = _dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(hours=horizon_hours)
+        best = None
+        best_delta = None
+        for item in entries:
+            try:
+                when = _dt.datetime.fromisoformat(str(item.get("datetime")))
+            except (TypeError, ValueError):
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=_dt.timezone.utc)
+            delta = abs((when - target).total_seconds())
+            if best_delta is None or delta < best_delta:
+                best, best_delta = item, delta
+        if best is None:
+            return None
+        temp = best.get("temperature")
+        return float(temp) if temp is not None else None
+
+    regulator.forecast_provider = _forecast_provider
 
     # уведомления о ходе автоподбора
     def _on_tune_event(title: str, message: str) -> None:

@@ -228,3 +228,38 @@ async def test_water_sp_writes_throttled(manager) -> None:
     n = len(waters())
     await m._apply_demand(1.4, 530.0)    # ещё мелкое сразу после записи
     assert len(waters()) == n            # снова пропущено
+
+
+async def test_weather_trim_feedforward(manager) -> None:
+    """Погодная компенсация: предпрогрев на морозе, антиперегрев на потеплении."""
+    m, _ = manager
+    m.weather_enabled = True
+    m.weather_coeff = 0.15
+    m.weather_balance = 18.0
+    async def fake_forecast(horizon):  # noqa: ANN001, ANN202
+        return -10.0 if horizon > 0 else 15.0
+    m.forecast_provider = fake_forecast
+
+    m.weather_source = "forecast"
+    trim = await m._weather_trim()
+    assert trim == 1.0  # 0.15*(18-(-10))=4.2 -> ограничено +1 ступень
+
+    async def warm(horizon):  # noqa: ANN001, ANN202
+        return 25.0
+    m.forecast_provider = warm
+    trim = await m._weather_trim()
+    assert abs(trim - (-1.0)) < 1e-9  # потепление -> -1 ступень (тоже ограничение)
+
+    m.weather_enabled = False
+    assert await m._weather_trim() == 0.0
+
+
+async def test_weather_trim_zero_near_balance(manager) -> None:
+    m, _ = manager
+    m.weather_enabled = True
+    m.weather_coeff = 0.15
+    m.weather_balance = 18.0
+    async def mild(horizon):  # noqa: ANN001, ANN202
+        return 18.0
+    m.forecast_provider = mild
+    assert await m._weather_trim() == 0.0  # у баланса компенсации нет

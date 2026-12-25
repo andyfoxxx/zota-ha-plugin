@@ -80,6 +80,13 @@ class RegulationManager:
         self.last_tuning: TuningResult | None = None
         self.on_params_changed: callable | None = None  # сохранение в options
         self.on_tune_event: callable | None = None  # уведомления (title, message)
+        # погодная компенсация (feedforward): заблаговременная коррекция спроса
+        self.weather_enabled: bool = False
+        self.weather_source: str = "forecast"  # forecast (met.no) | outdoor (датчик котла)
+        self.weather_horizon: float = 3.0  # горизонт прогноза, ч
+        self.weather_coeff: float = 0.15  # ступени на °C разницы с балансом
+        self.weather_balance: float = 18.0  # t улицы, при которой компенсация нулевая
+        self.forecast_provider: callable | None = None  # (horizon_hours) -> temp | None
 
     # --- автоподбор --------------------------------------------------------
 
@@ -243,6 +250,28 @@ class RegulationManager:
         tm.mode = mode
         await self.client.set_thermostat(tm)
 
+    # --- погодная компенсация ----------------------------------------------
+
+    async def _weather_trim(self) -> float:
+        """Заблаговременная коррекция спроса по погоде, в условных ступенях.
+
+        trim = g * (Tбаланса - Tпогоды); положительный — предпрогрев перед
+        похолоданием, отрицательный — антиперегрев при потеплении.
+        Ограничено ±1 ступень: прогноз ошибается, компенсация — надстройка.
+        """
+        if not self.weather_enabled or self.forecast_provider is None:
+            return 0.0
+        horizon = self.weather_horizon if self.weather_source == "forecast" else 0.0
+        try:
+            temp = await self.forecast_provider(horizon)
+        except Exception as err:  # noqa: BLE001 — компенсация не должна ломать ПИД
+            _LOGGER.debug("ПИД: погодная компенсация недоступна: %s", err)
+            return 0.0
+        if temp is None:
+            return 0.0
+        trim = self.weather_coeff * (self.weather_balance - temp)
+        return max(-1.0, min(1.0, trim))
+
     # --- PID --------------------------------------------------------------
 
     def apply_pid_options(self, options: dict) -> None:
@@ -256,6 +285,12 @@ class RegulationManager:
         p.water_sp_min = float(options.get("pid_water_sp_min", p.water_sp_min))
         p.water_sp_max = float(options.get("pid_water_sp_max", p.water_sp_max))
         self.pid_sensor = options.get("pid_sensor") or None
+        # погодная компенсация
+        self.weather_enabled = bool(options.get("pid_weather_enabled", self.weather_enabled))
+        self.weather_source = str(options.get("pid_weather_source", self.weather_source))
+        self.weather_horizon = float(options.get("pid_weather_horizon", self.weather_horizon))
+        self.weather_coeff = float(options.get("pid_weather_coeff", self.weather_coeff))
+        self.weather_balance = float(options.get("pid_weather_balance", self.weather_balance))
         self._sanitize_params("загрузка настроек")
 
     async def pid_step(self, measurement: float) -> int:
@@ -289,6 +324,8 @@ class RegulationManager:
             return int(round(demand))
 
         demand = self.pid.compute(measurement)  # 0..3 условных ступени
+        # погодная компенсация: предпрогрев/антиперегрев по прогнозу
+        demand = max(0.0, min(self.pid.params.output_max, demand + await self._weather_trim()))
         await self._apply_demand(demand, now)
         stage = int(round(demand))
         self.last_pid_stage = stage

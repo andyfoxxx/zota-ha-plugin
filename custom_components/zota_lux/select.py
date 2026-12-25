@@ -74,6 +74,14 @@ async def _set_regulation_source(data: ZotaLuxHassData, option: str) -> None:
     data.save_pid_options()
 
 
+async def _set_weather_source(data: ZotaLuxHassData, option: str) -> None:
+    """Источник погоды для компенсации: прогноз или текущий датчик котла."""
+    if option not in ("forecast", "outdoor"):
+        raise HomeAssistantError(f"Неизвестный источник: {option}")
+    data.regulator.weather_source = option
+    data.save_pid_options()
+
+
 SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
     ZotaSelectEntityDescription(
         key="regulation_source",
@@ -84,6 +92,18 @@ SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
         value_fn=lambda s: None,
         value_data_fn=lambda d: d.regulator.mode.value,
         set_fn=_set_regulation_source,
+    ),
+    ZotaSelectEntityDescription(
+        key="weather_source",
+        translation_key="weather_source",
+        name="ПИД: источник погоды",
+        icon="mdi:weather-cloudy",
+        device_group="pid",
+        entity_category=EntityCategory.CONFIG,
+        options=["forecast", "outdoor"],
+        value_fn=lambda s: None,
+        value_data_fn=lambda d: d.regulator.weather_source,
+        set_fn=_set_weather_source,
     ),
     ZotaSelectEntityDescription(
         key="thermostat_mode",

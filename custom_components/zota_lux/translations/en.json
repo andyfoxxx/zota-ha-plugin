@@ -77,6 +77,13 @@
           "hard": "Hard",
           "soft": "Soft"
         }
+      },
+      "weather_source": {
+        "name": "PID: weather source",
+        "state": {
+          "forecast": "Weather forecast (met.no)",
+          "outdoor": "Boiler sensor (current)"
+        }
       }
     }
   }

@@ -77,6 +77,13 @@
           "hard": "Hard",
           "soft": "Soft"
         }
+      },
+      "weather_source": {
+        "name": "ПИД: источник погоды",
+        "state": {
+          "forecast": "Прогноз погоды (met.no)",
+          "outdoor": "Датчик котла (текущая)"
+        }
       }
     }
   }
