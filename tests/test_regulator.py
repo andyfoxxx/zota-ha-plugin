@@ -263,3 +263,17 @@ async def test_weather_trim_zero_near_balance(manager) -> None:
         return 18.0
     m.forecast_provider = mild
     assert await m._weather_trim() == 0.0  # у баланса компенсации нет
+
+
+def test_weather_entity_and_aggregation_options(manager) -> None:
+    """Настройки источников прогноза: загрузка и отбрасывание мусора."""
+    m, _ = manager
+    m.apply_pid_options({
+        "pid_weather_entity": "weather.yandex_pogoda",
+        "pid_weather_aggregation": "median",
+    })
+    assert m.weather_entity == "weather.yandex_pogoda"
+    assert m.weather_aggregation == "median"
+    m.apply_pid_options({"pid_weather_aggregation": "мусор", "pid_weather_entity": ""})
+    assert m.weather_aggregation == "first"  # неизвестное значение отброшено
+    assert m.weather_entity == "auto"  # пустое значение -> авто

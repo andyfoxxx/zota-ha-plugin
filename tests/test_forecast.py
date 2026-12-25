@@ -8,7 +8,11 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "custom_components" / "zota_lux")
 )
 
-from forecast import forecast_temp, order_weather_entities  # noqa: E402
+from forecast import (  # noqa: E402
+    aggregate_temps,
+    forecast_temp,
+    order_weather_entities,
+)
 
 
 def test_order_prefers_available_and_forecast_sources() -> None:
@@ -65,3 +69,24 @@ def test_forecast_temp_empty_or_bad_entries() -> None:
         forecast_temp([{"datetime": "2026-12-25T03:00:00", "temperature": "x"}], 3.0, now)
         is None
     )
+
+
+def test_forecast_temp_daily_uses_midpoint() -> None:
+    """Дневная точка (есть templow) — середина диапазона мин..макс."""
+    now = datetime(2026, 12, 25, 0, 0, tzinfo=timezone.utc)
+    entries = [{"datetime": "2026-12-25T00:00:00", "temperature": -5, "templow": -15}]
+    assert forecast_temp(entries, 3.0, now) == -10.0
+    # почасовая точка (без templow) — как есть
+    hourly = [{"datetime": "2026-12-25T03:00:00", "temperature": -7}]
+    assert forecast_temp(hourly, 3.0, now) == -7.0
+
+
+def test_aggregate_temps() -> None:
+    """first / mean / median; пустой список — None."""
+    temps = [-5.0, -9.0, -12.0]
+    assert aggregate_temps(temps, "first") == -5.0
+    assert aggregate_temps(temps, "mean") == -8.666666666666666
+    assert aggregate_temps(temps, "median") == -9.0
+    assert aggregate_temps([-5.0, -9.0], "median") == -7.0
+    assert aggregate_temps([], "mean") is None
+    assert aggregate_temps(temps, "неизвестно") == -5.0  # разумный дефолт

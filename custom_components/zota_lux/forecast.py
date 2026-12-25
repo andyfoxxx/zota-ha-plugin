@@ -35,6 +35,8 @@ def forecast_temp(
 ) -> float | None:
     """Температура из прогноза, ближайшая к моменту now + horizon.
 
+    Для дневных точек (есть templow — минимум/максимум за сутки) берётся
+    середина диапазона: это лучшая оценка «типовой» температуры суток.
     Возвращает None, если в прогнозе нет ни одной пригодной точки.
     """
     if not entries:
@@ -59,6 +61,31 @@ def forecast_temp(
     if temp is None:
         return None
     try:
-        return float(temp)
+        temp = float(temp)
+        low = best.get("templow")
+        if low is not None:
+            temp = (temp + float(low)) / 2
     except (TypeError, ValueError):
         return None
+    return temp
+
+
+def aggregate_temps(temps: list[float], how: str) -> float | None:
+    """Объединение температур нескольких источников прогноза.
+
+    first — первый источник, mean — среднее, median — медиана (устойчива
+    к ошибкам одного провайдера).
+    """
+    if not temps:
+        return None
+    if how == "first":
+        return temps[0]
+    if how == "mean":
+        return sum(temps) / len(temps)
+    if how == "median":
+        ordered = sorted(temps)
+        mid = len(ordered) // 2
+        if len(ordered) % 2:
+            return ordered[mid]
+        return (ordered[mid - 1] + ordered[mid]) / 2
+    return temps[0]

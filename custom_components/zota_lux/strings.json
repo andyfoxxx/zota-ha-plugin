@@ -79,10 +79,21 @@
         }
       },
       "weather_source": {
-        "name": "ПИД: источник погоды",
+        "name": "PID: weather source",
         "state": {
-          "forecast": "Прогноз погоды (met.no)",
-          "outdoor": "Датчик котла (текущая)"
+          "forecast": "Weather forecast",
+          "outdoor": "Boiler sensor (current)"
+        }
+      },
+      "weather_entity": {
+        "name": "PID: weather entity"
+      },
+      "weather_aggregation": {
+        "name": "PID: forecast aggregation",
+        "state": {
+          "first": "First working source",
+          "mean": "Mean of sources",
+          "median": "Median of sources"
         }
       }
     }

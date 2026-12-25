@@ -82,10 +82,13 @@ class RegulationManager:
         self.on_tune_event: callable | None = None  # уведомления (title, message)
         # погодная компенсация (feedforward): заблаговременная коррекция спроса
         self.weather_enabled: bool = False
-        self.weather_source: str = "forecast"  # forecast (met.no) | outdoor (датчик котла)
+        self.weather_source: str = "forecast"  # forecast (прогноз) | outdoor (датчик котла)
         self.weather_horizon: float = 3.0  # горизонт прогноза, ч
         self.weather_coeff: float = 0.15  # ступени на °C разницы с балансом
         self.weather_balance: float = 18.0  # t улицы, при которой компенсация нулевая
+        self.weather_entity: str = "auto"  # погодная сущность ("auto" = любая рабочая)
+        self.weather_aggregation: str = "first"  # first | mean | median (консенсус)
+        self.weather_diag: dict = {}  # диагностика для сенсора
         self.forecast_provider: callable | None = None  # (horizon_hours) -> temp | None
 
     # --- автоподбор --------------------------------------------------------
@@ -260,17 +263,24 @@ class RegulationManager:
         Ограничено ±1 ступень: прогноз ошибается, компенсация — надстройка.
         """
         if not self.weather_enabled or self.forecast_provider is None:
+            self.weather_diag["enabled"] = self.weather_enabled
+            self.weather_diag["trim"] = 0.0
             return 0.0
         horizon = self.weather_horizon if self.weather_source == "forecast" else 0.0
         try:
             temp = await self.forecast_provider(horizon)
         except Exception as err:  # noqa: BLE001 — компенсация не должна ломать ПИД
             _LOGGER.debug("ПИД: погодная компенсация недоступна: %s", err)
+            self.weather_diag["trim"] = 0.0
             return 0.0
         if temp is None:
+            self.weather_diag["trim"] = 0.0
             return 0.0
         trim = self.weather_coeff * (self.weather_balance - temp)
-        return max(-1.0, min(1.0, trim))
+        trim = max(-1.0, min(1.0, trim))
+        self.weather_diag["enabled"] = True
+        self.weather_diag["trim"] = trim
+        return trim
 
     # --- PID --------------------------------------------------------------
 
@@ -291,6 +301,9 @@ class RegulationManager:
         self.weather_horizon = float(options.get("pid_weather_horizon", self.weather_horizon))
         self.weather_coeff = float(options.get("pid_weather_coeff", self.weather_coeff))
         self.weather_balance = float(options.get("pid_weather_balance", self.weather_balance))
+        self.weather_entity = str(options.get("pid_weather_entity", self.weather_entity)) or "auto"
+        agg = str(options.get("pid_weather_aggregation", self.weather_aggregation))
+        self.weather_aggregation = agg if agg in ("first", "mean", "median") else "first"
         self._sanitize_params("загрузка настроек")
 
     async def pid_step(self, measurement: float) -> int:

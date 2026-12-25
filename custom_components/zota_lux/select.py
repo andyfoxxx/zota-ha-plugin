@@ -82,6 +82,14 @@ async def _set_weather_source(data: ZotaLuxHassData, option: str) -> None:
     data.save_pid_options()
 
 
+async def _set_weather_aggregation(data: ZotaLuxHassData, option: str) -> None:
+    """Объединение источников прогноза: первый, среднее или медиана."""
+    if option not in ("first", "mean", "median"):
+        raise HomeAssistantError(f"Неизвестный режим объединения: {option}")
+    data.regulator.weather_aggregation = option
+    data.save_pid_options()
+
+
 SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
     ZotaSelectEntityDescription(
         key="regulation_source",
@@ -104,6 +112,18 @@ SELECTS: tuple[ZotaSelectEntityDescription, ...] = (
         value_fn=lambda s: None,
         value_data_fn=lambda d: d.regulator.weather_source,
         set_fn=_set_weather_source,
+    ),
+    ZotaSelectEntityDescription(
+        key="weather_aggregation",
+        translation_key="weather_aggregation",
+        name="ПИД: объединение источников",
+        icon="mdi:weather-cloudy-alert",
+        device_group="pid",
+        entity_category=EntityCategory.CONFIG,
+        options=["first", "mean", "median"],
+        value_fn=lambda s: None,
+        value_data_fn=lambda d: d.regulator.weather_aggregation,
+        set_fn=_set_weather_aggregation,
     ),
     ZotaSelectEntityDescription(
         key="thermostat_mode",
@@ -136,7 +156,8 @@ async def async_setup_entry(
     """Set up ZOTA Lux select entities."""
     data: ZotaLuxHassData = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
-        [ZotaLuxSelect(data, d) for d in SELECTS] + [ZotaPidSensorSelect(data)]
+        [ZotaLuxSelect(data, d) for d in SELECTS]
+        + [ZotaPidSensorSelect(data), ZotaWeatherEntitySelect(data)]
     )
 
 
@@ -230,6 +251,67 @@ class ZotaPidSensorSelect(ZotaLuxEntity, SelectEntity):
                 self.async_write_ha_state()
                 return
         raise HomeAssistantError(f"Датчик «{option}» не найден")
+
+
+class ZotaWeatherEntitySelect(ZotaLuxEntity, SelectEntity):
+    """Выбор погодной сущности для прогноза ПИД: «авто» или конкретная.
+
+    Список — понятные имена сущностей (как у выбора датчика ПИД).
+    """
+
+    _attr_name = "ПИД: погодная сущность"
+    _attr_translation_key = "weather_entity"
+    _attr_icon = "mdi:weather-cloudy"
+    _attr_device_group = "pid"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    _AUTO_LABEL = "Авто (первая рабочая)"
+
+    def __init__(self, data: ZotaLuxHassData) -> None:
+        super().__init__(data, "pid")
+        self._attr_unique_id = f"{data.unique_id}_pid_weather_entity"
+
+    def _items(self) -> list[tuple[str, str]]:
+        """Пары (читаемая подпись, entity_id); первая — «авто»."""
+        ent_reg = entity_registry.async_get(self.hass)
+        rest: list[tuple[str, str]] = []
+        for entry in ent_reg.entities.values():
+            if entry.domain != "weather" or entry.disabled_by is not None:
+                continue
+            name = entry.name or entry.original_name or entry.entity_id
+            rest.append((name, entry.entity_id))
+
+        # подписи должны быть уникальными для select
+        seen: dict[str, int] = {}
+        out: list[tuple[str, str]] = [(self._AUTO_LABEL, "auto")]
+        for label, eid in sorted(rest):
+            count = seen.get(label, 0)
+            seen[label] = count + 1
+            if count:
+                label = f"{label} ({count + 1})"
+            out.append((label, eid))
+        return out
+
+    @property
+    def options(self) -> list[str]:
+        return [label for label, _ in self._items()]
+
+    @property
+    def current_option(self) -> str | None:
+        want = self.data.regulator.weather_entity or "auto"
+        for label, eid in self._items():
+            if eid == want:
+                return label
+        return self._AUTO_LABEL
+
+    async def async_select_option(self, option: str) -> None:
+        for label, eid in self._items():
+            if label == option:
+                self.data.regulator.weather_entity = eid
+                self.data.save_pid_options()
+                self.async_write_ha_state()
+                return
+        raise HomeAssistantError(f"Сущность «{option}» не найдена")
 
 
 class ZotaLuxSelect(ZotaLuxEntity, SelectEntity):

@@ -81,8 +81,19 @@
       "weather_source": {
         "name": "PID: weather source",
         "state": {
-          "forecast": "Weather forecast (met.no)",
+          "forecast": "Weather forecast",
           "outdoor": "Boiler sensor (current)"
+        }
+      },
+      "weather_entity": {
+        "name": "PID: weather entity"
+      },
+      "weather_aggregation": {
+        "name": "PID: forecast aggregation",
+        "state": {
+          "first": "First working source",
+          "mean": "Mean of sources",
+          "median": "Median of sources"
         }
       }
     }

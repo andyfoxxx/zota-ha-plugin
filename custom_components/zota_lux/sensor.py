@@ -162,6 +162,26 @@ SENSORS: tuple[ZotaSensorEntityDescription, ...] = (
         value_data_fn=lambda d: d.regulator.tune_status,
         attrs_fn=lambda d: d.regulator.tune_info,
     ),
+    ZotaSensorEntityDescription(
+        key="pid_weather_status",
+        translation_key="pid_weather_status",
+        name="ПИД: погодная компенсация",
+        icon="mdi:weather-cloudy-clock",
+        device_group="pid",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_data_fn=lambda d: d.regulator.weather_diag.get("forecast_temp"),
+        attrs_fn=lambda d: {
+            **d.regulator.weather_diag,
+            "mode": d.regulator.weather_source,
+            "entity": d.regulator.weather_entity,
+            "coeff": d.regulator.weather_coeff,
+            "balance": d.regulator.weather_balance,
+        },
+    ),
 )
 
 
