@@ -277,3 +277,33 @@ def test_weather_entity_and_aggregation_options(manager) -> None:
     m.apply_pid_options({"pid_weather_aggregation": "мусор", "pid_weather_entity": ""})
     assert m.weather_aggregation == "first"  # неизвестное значение отброшено
     assert m.weather_entity == "auto"  # пустое значение -> авто
+
+
+async def test_water_sp_throttle_configurable(manager) -> None:
+    """Интервалы записи уставки настраиваются — быструю полосу можно выключить."""
+    m, client = manager
+    m.apply_pid_options({"pid_kp": 1, "pid_ki": 0, "pid_kd": 0, "pid_setpoint": 22,
+                         "pid_min_hold": 0, "pid_sensor": "s",
+                         "pid_water_sp_min": 30, "pid_water_sp_max": 60,
+                         "pid_sp_write_interval": 600,
+                         "pid_sp_write_min_interval": 600,
+                         "pid_sp_write_min_delta": 2})
+    waters = lambda: [c for c in client.calls if c[0] == "water"]
+
+    await m._apply_demand(3.0, 100.0)    # первая запись: sp=60
+    assert waters() == [("water", 60)]
+    await m._apply_demand(1.5, 400.0)    # большое изменение (sp=45) через 5 мин
+    assert len(waters()) == 1            # быстрый интервал 600 -> ещё ждём
+    await m._apply_demand(1.5, 800.0)    # через 11.7 мин от первой записи
+    assert waters()[-1] == ("water", 45)
+
+
+def test_sp_write_params_sanitize(manager) -> None:
+    """Параметры троттлинга приводятся к разумным границам."""
+    m, _ = manager
+    m.apply_pid_options({"pid_sp_write_interval": 5,
+                         "pid_sp_write_min_interval": 99999,
+                         "pid_sp_write_min_delta": 0})
+    assert m.pid.params.sp_write_interval == 60.0
+    assert m.pid.params.sp_write_min_interval == 3600.0
+    assert m.pid.params.sp_write_min_delta == 0.1

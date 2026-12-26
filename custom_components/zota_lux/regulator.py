@@ -39,9 +39,9 @@ DEFAULT_WEATHER_COEFF = 25
 
 # Ограничение частоты записи уставки воды: каждая запись может сдвинуть
 # пороги ступеней котла и вызвать лишнее переключение силовых реле.
-SP_WRITE_INTERVAL = 600.0  # мин. пауза между записями, с
-SP_WRITE_MIN_INTERVAL = 300.0  # мин. пауза для «больших» изменений, с
-SP_WRITE_MIN_DELTA = 2  # «большое» изменение, °C
+# лимиты записей уставки воды теперь настраиваемые (pid.params.sp_write_*):
+# интервал записи -> sp_write_interval, быстрая полоса -> sp_write_min_interval,
+# порог «большого» изменения -> sp_write_min_delta
 
 
 class RegulationMode(StrEnum):
@@ -175,6 +175,9 @@ class RegulationManager:
         p.kp = round(min(max(p.kp, 0.1), 5.0), 2)
         p.ki = min(max(p.ki, 0.0001), 0.005)
         p.kd = min(max(p.kd, 0.0), 500.0)
+        p.sp_write_interval = min(max(p.sp_write_interval, 60.0), 3600.0)
+        p.sp_write_min_interval = min(max(p.sp_write_min_interval, 60.0), 3600.0)
+        p.sp_write_min_delta = min(max(p.sp_write_min_delta, 0.1), 20.0)
         if raw != (p.kp, p.ki, p.kd):
             _LOGGER.warning(
                 "ПИД: параметры приведены к разумным границам (%s): "
@@ -294,6 +297,15 @@ class RegulationManager:
         p.min_hold = float(options.get("pid_min_hold", p.min_hold))
         p.water_sp_min = float(options.get("pid_water_sp_min", p.water_sp_min))
         p.water_sp_max = float(options.get("pid_water_sp_max", p.water_sp_max))
+        p.sp_write_interval = float(
+            options.get("pid_sp_write_interval", p.sp_write_interval)
+        )
+        p.sp_write_min_interval = float(
+            options.get("pid_sp_write_min_interval", p.sp_write_min_interval)
+        )
+        p.sp_write_min_delta = float(
+            options.get("pid_sp_write_min_delta", p.sp_write_min_delta)
+        )
         self.pid_sensor = options.get("pid_sensor") or None
         # погодная компенсация
         self.weather_enabled = bool(options.get("pid_weather_enabled", self.weather_enabled))
@@ -369,12 +381,12 @@ class RegulationManager:
             elapsed = now - (self._last_sp_write or 0.0)
             big_change = (
                 self._last_water_sp is None
-                or abs(water_sp - self._last_water_sp) >= SP_WRITE_MIN_DELTA
+                or abs(water_sp - self._last_water_sp) >= p.sp_write_min_delta
             )
             if changed and (
                 self._last_sp_write is None
-                or elapsed >= SP_WRITE_INTERVAL
-                or (big_change and elapsed >= SP_WRITE_MIN_INTERVAL)
+                or elapsed >= p.sp_write_interval
+                or (big_change and elapsed >= p.sp_write_min_interval)
             ):
                 await self.client.set_coolant_setpoint(water_sp)
                 self._last_water_sp = water_sp

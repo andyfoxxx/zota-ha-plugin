@@ -50,6 +50,9 @@ OPT_PID_KD = "pid_kd"
 OPT_PID_MIN_HOLD = "pid_min_hold"
 OPT_PID_WATER_SP_MIN = "pid_water_sp_min"
 OPT_PID_WATER_SP_MAX = "pid_water_sp_max"
+OPT_PID_SP_WRITE_INTERVAL = "pid_sp_write_interval"
+OPT_PID_SP_WRITE_MIN_INTERVAL = "pid_sp_write_min_interval"
+OPT_PID_SP_WRITE_MIN_DELTA = "pid_sp_write_min_delta"
 OPT_PID_WEATHER_ENABLED = "pid_weather_enabled"
 OPT_PID_WEATHER_SOURCE = "pid_weather_source"
 OPT_PID_WEATHER_HORIZON = "pid_weather_horizon"
@@ -89,6 +92,9 @@ class ZotaLuxHassData:
             OPT_PID_MIN_HOLD: p.min_hold,
             OPT_PID_WATER_SP_MIN: p.water_sp_min,
             OPT_PID_WATER_SP_MAX: p.water_sp_max,
+            OPT_PID_SP_WRITE_INTERVAL: p.sp_write_interval,
+            OPT_PID_SP_WRITE_MIN_INTERVAL: p.sp_write_min_interval,
+            OPT_PID_SP_WRITE_MIN_DELTA: p.sp_write_min_delta,
             OPT_PID_WEATHER_ENABLED: self.regulator.weather_enabled,
             OPT_PID_WEATHER_SOURCE: self.regulator.weather_source,
             OPT_PID_WEATHER_HORIZON: self.regulator.weather_horizon,
@@ -244,10 +250,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             diag.update(
                 source=(sources[0] if how == "first" else f"консенсус-{how}"),
                 sources=sources,
+                sources_temp={s: t for s, t in zip(sources, temps)},
                 forecast_temp=agg_temp,
                 horizon=horizon_hours,
                 aggregation=how,
-                detail=", ".join(f"{s} [{k}]" for s, k in zip(sources, kinds)),
+                detail=", ".join(
+                    f"{s} [{k}] {t:+.1f}°C" for s, k, t in zip(sources, kinds, temps)
+                ),
             )
             return agg_temp
 

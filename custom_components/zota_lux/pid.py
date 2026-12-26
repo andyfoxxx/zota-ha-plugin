@@ -31,6 +31,9 @@ class PidParams:
     water_sp_min: float = 30.0  # мин. уставка воды при нулевом спросе, °C
     water_sp_max: float = 75.0  # макс. уставка воды при полном спросе, °C
     min_hold: float = 120.0  # мин. время между сменами ступени, с
+    sp_write_interval: float = 600.0  # мин. пауза между записями уставки воды, с
+    sp_write_min_interval: float = 300.0  # пауза для «больших» изменений уставки, с
+    sp_write_min_delta: float = 2.0  # «большое» изменение уставки, °C
     deadband: float = 0.1  # зона нечувствительности, °C
 
 
